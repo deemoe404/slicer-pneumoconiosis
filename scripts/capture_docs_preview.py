@@ -77,7 +77,8 @@ def capture():
     if widget.features.jobs or widget.features.partition.state is None:
         raise RuntimeError("Demo lung segmentation failed or timed out: " + widget.saveLabel.text)
     partition = widget.features.partition.capture()
-    zones = {zone: {"state": "scored", "grade": "0/0"} for zone in ZONES}
+    zones = {zone: {"state": "scored", "grade": grade}
+             for zone, grade in zip(ZONES, ("0/0", "1/1", "2/2", "0/1", "1/2", "2/3"))}
     widget.currentRecord = widget.store.save(
         widget.cases[0]["case_id"], widget.currentReader, zones,
         diagnosis={"stage": "未明确"}, quality={"grade": 2, "defects": ["吸气不足"]}, partition=partition)
@@ -90,7 +91,7 @@ def capture():
     window.setWindowTitle("尘肺胸片标注 · 合成演示")
     window.resize(1450, 1050)
     slicer.util.setPythonConsoleVisible(False)
-    slicer.util.findChild(window, "PanelDockWidget").setMinimumWidth(720)
+    slicer.util.findChild(window, "PanelDockWidget").setMinimumWidth(410)
     events(.5)
     widget.fitImage()
     view = slicer.app.layoutManager().sliceWidget("Red").sliceView()
@@ -150,6 +151,10 @@ def capture():
     widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-01"))
     assert widget.features.stage.currentText == "未明确" and widget.features.defects["吸气不足"].isChecked()
     assert list(widget.markups.nodes) == ids
+    assert widget._zonesFromUI() == zones
+    assert widget.rightLungDock.isVisible()
+    assert widget.lungPanels["L"].mapToGlobal(qt.QPoint(0, 0)).x() < view.mapToGlobal(qt.QPoint(0, 0)).x()
+    assert view.mapToGlobal(qt.QPoint(view.width - 1, 0)).x() < widget.lungPanels["R"].mapToGlobal(qt.QPoint(0, 0)).x()
     widget.fitImage()
     watermark = qt.QLabel("SYNTHETIC DEMO · 合成演示，非患者影像", view)
     watermark.setStyleSheet("color:#ffffff; background:#24394f; padding:8px 12px; font-size:16px;")

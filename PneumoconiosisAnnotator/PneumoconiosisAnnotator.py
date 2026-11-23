@@ -228,28 +228,38 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.layout.addWidget(self.features.audioWidget)
         self.layout.addWidget(self.features.qualityWidget)
 
-        ratings = qt.QGroupBox("六肺区评分")
-        ratings.setToolTip("六肺区小阴影密集度 · GBZ 70—2015")
-        self.ratingsWidget = ratings
-        ratings_layout = qt.QVBoxLayout(ratings)
-        ratings_layout.setSpacing(4)
-        ratings_layout.setContentsMargins(10, 12, 10, 8)
         self.gradeSliders = {}
-        columns = qt.QHBoxLayout()
-        ratings_layout.addLayout(columns)
-        for side, title in (("R", "患者右肺"), ("L", "患者左肺")):
-            column = qt.QVBoxLayout()
-            columns.addLayout(column, 1)
-            column.addWidget(qt.QLabel(title))
+        self.lungPanels = {}
+        self.lungRulers = {}
+        for side, title in (("L", "患者左肺"), ("R", "患者右肺")):
+            panel = qt.QGroupBox(title)
+            self.lungPanels[side] = panel
+            column = qt.QVBoxLayout(panel)
+            column.setSpacing(4)
             for zone in (z for z in ZONES if z.startswith(side)):
-                control = GradeSlider(ZONE_NAMES[zone], self.ratingChanged, ratings)
+                control = GradeSlider(ZONE_NAMES[zone], self.ratingChanged, panel)
+                control.nameLabel.setText(ZONE_NAMES[zone][-1])
                 self.gradeSliders[zone] = control
                 column.addWidget(control)
-            ruler = GradeRuler(self.gradeSliders[side + "U"].slider, ratings)
-            column.insertWidget(1, ruler)
-            if side == "R":
-                self.gradeRuler = ruler
-        self.layout.addWidget(ratings)
+            ruler = GradeRuler(self.gradeSliders[side + "U"].slider, panel)
+            self.lungRulers[side] = ruler
+            column.insertWidget(0, ruler)
+        self.ratingsWidget = self.lungPanels["L"]
+        self.gradeRuler = self.lungRulers["L"]
+        self.layout.addWidget(self.ratingsWidget)
+        window = slicer.util.mainWindow()
+        self.rightLungDock = qt.QDockWidget("患者右肺", window)
+        self.rightLungDock.setObjectName("PneumoconiosisRightLungDock")
+        self.rightLungDock.setFeatures(qt.QDockWidget.NoDockWidgetFeatures)
+        self.rightLungDock.setAllowedAreas(qt.Qt.RightDockWidgetArea)
+        self.rightLungDock.setTitleBarWidget(qt.QWidget())
+        container = qt.QWidget()
+        rightLayout = qt.QVBoxLayout(container)
+        rightLayout.addWidget(self.lungPanels["R"])
+        rightLayout.addStretch(1)
+        self.rightLungDock.setWidget(container)
+        window.addDockWidget(qt.Qt.RightDockWidgetArea, self.rightLungDock)
+        self.rightLungDock.hide()
         self.layout.addWidget(self.features.diagnosisWidget)
         self.layout.addWidget(self.features.partitionWidget)
 
@@ -310,6 +320,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
 
     def enter(self):
         self.entered = True
+        self.rightLungDock.show()
         self.viewerToolbar.applyInterface()
         probe = getattr(slicer.modules, "DataProbeInstance", None)
         if probe is not None and probe.infoWidget is not None:
@@ -320,6 +331,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         red.sliceView().setBackgroundColor(qt.QColor("#15191f"))
 
     def exit(self):
+        self.rightLungDock.hide()
         self.prepareLeave()
         self.entered = False
 
@@ -333,6 +345,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self.prepareLeave()
         self.references.close()
         self.viewerToolbar.close()
+        slicer.util.mainWindow().removeDockWidget(self.rightLungDock)
+        self.rightLungDock.deleteLater()
         self.features.close()
         self.markups.close()
         if getattr(self, "closeGuard", None):
@@ -887,12 +901,17 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         for key, widget, title, optional in (
             ("diagnosis", self.features.diagnosisWidget, "最终诊断结果", False),
             ("quality", self.features.qualityWidget, "整片质量", False),
-            ("ratings", self.ratingsWidget, "六肺区评分", False),
+            ("ratings", self.lungPanels["L"], "患者左肺", False),
+            ("ratings", self.lungPanels["R"], "患者右肺", False),
             ("partition", self.features.partitionWidget, "肺野与六区", partition is None),
             ("spatial", self.spatialGroup, "小阴影标注", not self.spatialState),
             ("audio", self.features.audioWidget, "语音备注", True),
         ):
             issue = issues.get(key)
+            if key == "ratings":
+                side = "L" if widget == self.lungPanels["L"] else "R"
+                count = sum(zones[z]["state"] != "unread" for z in ZONES if z.startswith(side))
+                issue = "请完成本侧三个肺区评分。" if active and count < 3 else None
             state = "missing" if issue else "ready" if active else "inactive"
             if widget.property("completionState") != state:
                 widget.setProperty("completionState", state)
@@ -909,8 +928,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                         f"QGroupBox#{name}::title {{subcontrol-origin:margin; left:10px; padding:0 4px; color:#334155; font-weight:600;}}")
             suffix = (" · 待完成" if issue else " · 可选 ✓" if optional else " ✓") if active else ""
             if key == "ratings" and active:
-                count = sum(zone["state"] != "unread" for zone in zones.values())
-                suffix = f" · 已评 {count}/6" + (" ✓" if count == 6 else "")
+                suffix = f" · 已评 {count}/3" + (" ✓" if count == 3 else "")
             widget.setTitle(title + suffix)
             widget.setToolTip(issue or ("此项可不填写。" if optional else "已满足完成条件。") if active else "请选择胸片目录。")
             widget.setAccessibleDescription(widget.toolTip)
@@ -938,7 +956,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.newProjectButton.setEnabled(self.sourceDirectory is not None)
         self.openProjectButton.setEnabled(self.sourceDirectory is not None)
         self.labelmeExport.update_controls()
-        for control in [self.exportButton, self.caseCombo, self.readerCombo, self.completeButton, self.ratingsWidget]:
+        for control in [self.exportButton, self.caseCombo, self.readerCombo, self.completeButton, *self.lungPanels.values()]:
             control.setEnabled(active)
         self.viewerToolbar.updateControls()
         self.previousButton.setEnabled(active and self.currentIndex > 0)
