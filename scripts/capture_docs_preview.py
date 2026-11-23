@@ -170,9 +170,12 @@ def capture():
         events(.2)
         pos = widget.completeButton.mapTo(window, qt.QPoint(0, 0))
         assert widget.completeButton.height >= 48 and pos.y() > height * .75
+        nav = widget.headerWidget.mapTo(window, qt.QPoint(0, 0))
+        assert nav.x() >= width / 2 and height / 2 < nav.y() < pos.y()
         scroll = widget.reviewScroll.verticalScrollBar()
         scroll.setValue(scroll.maximum)
         events()
+        assert widget.headerWidget.mapTo(window, qt.QPoint(0, 0)) == nav
         assert widget.completeButton.mapTo(window, qt.QPoint(0, 0)) == pos
         scroll.setValue(0)
         assert widget.features.audioWidget.collapsed

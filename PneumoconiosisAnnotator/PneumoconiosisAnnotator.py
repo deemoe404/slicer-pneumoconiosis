@@ -149,23 +149,14 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.layout.setContentsMargins(12, 8, 12, 8)
         self.headerWidget = qt.QWidget()
         window = slicer.util.mainWindow()
-        header = qt.QHBoxLayout(self.headerWidget)
-        header.setContentsMargins(8, 3, 8, 3)
+        header = qt.QVBoxLayout(self.headerWidget)
+        header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
-        self.caseBar = qt.QDockWidget("病例导航", window)
-        self.caseBar.setObjectName("PneumoconiosisCaseBar")
-        self.caseBar.setFeatures(qt.QDockWidget.NoDockWidgetFeatures)
-        self.caseBar.setAllowedAreas(qt.Qt.TopDockWidgetArea)
-        self.caseBar.setTitleBarWidget(qt.QWidget())
-        self.caseBar.setWidget(self.headerWidget)
-        window.addDockWidget(qt.Qt.TopDockWidgetArea, self.caseBar)
-        self.caseBar.hide()
         project = qt.QToolButton()
         project.setText("项目")
         project.setPopupMode(qt.QToolButton.InstantPopup)
         menu = qt.QMenu(project)
         project.setMenu(menu)
-        header.addWidget(project)
         self.openButton = menu.addAction("选择胸片文件夹")
         self.openButton.connect("triggered()", self.chooseDirectory)
         self.welcome = None
@@ -204,12 +195,13 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.completeButton.setMinimumHeight(48)
         self.completeButton.setStyleSheet("font-weight:600;")
         self.completeButton.connect("clicked()", self.completeCase)
-        header.addLayout(case_row, 1)
+        header.addLayout(case_row)
 
         progress_row = qt.QHBoxLayout()
         progress_row.setSpacing(4)
         self.progressLabel = qt.QLabel("请选择目录")
         self.progressLabel.setStyleSheet("color:#7d8899; font-size:11px;")
+        progress_row.addWidget(project)
         progress_row.addWidget(self.progressLabel, 1)
         progress_row.addWidget(qt.QLabel("读者"))
         self.readerCombo = qt.QComboBox()
@@ -272,6 +264,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         rightLayout.addWidget(self.reviewScroll, 1)
         self.missingLabel = qt.QLabel()
         self.missingLabel.setWordWrap(True)
+        rightLayout.addWidget(self.headerWidget)
         rightLayout.addWidget(self.saveLabel)
         rightLayout.addWidget(self.retryButton)
         rightLayout.addWidget(self.missingLabel)
@@ -340,7 +333,6 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
 
     def enter(self):
         self.entered = True
-        self.caseBar.show()
         self.rightLungDock.show()
         self.viewerToolbar.applyInterface()
         probe = getattr(slicer.modules, "DataProbeInstance", None)
@@ -352,7 +344,6 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         red.sliceView().setBackgroundColor(qt.QColor("#15191f"))
 
     def exit(self):
-        self.caseBar.hide()
         self.rightLungDock.hide()
         self.prepareLeave()
         self.entered = False
@@ -369,8 +360,6 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.viewerToolbar.close()
         slicer.util.mainWindow().removeDockWidget(self.rightLungDock)
         self.rightLungDock.deleteLater()
-        slicer.util.mainWindow().removeDockWidget(self.caseBar)
-        self.caseBar.deleteLater()
         self.features.close()
         self.markups.close()
         if getattr(self, "closeGuard", None):
