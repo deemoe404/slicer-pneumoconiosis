@@ -165,7 +165,7 @@ try:
         check(slider.value == step and saved["zones"]["RU"]["grade"] == GRADES[step],
               "installed slider clicks jump to and save " + GRADES[step])
     # The compiled extension must be usable in the relocated, offline installation.
-    w.circleButton.click()
+    w.markups.start("circle")
     circle = w.markups.nodes[w.markups.selected_id]
     matrix = vtk.vtkMatrix4x4()
     w.volume.GetIJKToRASMatrix(matrix)
@@ -208,6 +208,8 @@ try:
           "installed LabelMe export pairs original-size PNG with the saved circle")
     w.deleteMarkupButton.click()
     w.features.qualityChoices.buttons[2].click()
+    w.features.defects["吸气不足"].click()
+    w.features.stage.setCurrentIndex(1)
     for slider in w.gradeSliders.values():
         slider.set_value("0/0")
     w.ratingChanged()

@@ -51,7 +51,9 @@ def label_file(record):
                             "reason": shape_issue(annotation["kind"], annotation["points_ijk"])})
             continue
         points, shape_type = annotation["points_ijk"], "polygon"
-        if annotation["kind"] == "circle":
+        if annotation["kind"] == "opacity_point":
+            shape_type = "point"
+        elif annotation["kind"] == "circle":
             center, radii = circle_geometry(points, record["image"])
             if np.isclose(radii[0], radii[1], rtol=1e-9, atol=0):
                 # LabelMe circles store a center and one circumference point.
@@ -88,7 +90,7 @@ def export_labelme(destination, snapshot, progress=None):
     completed = 0
     report = {"schema_version": 1, "format": "labelme", "labelme_version": LABELME_VERSION,
               "exported_at": packages[0]["exported_at"], "readers": readers,
-              "scope": "current circles and polygons; circles on non-square pixels use 128-vertex polygons; no lung masks or history",
+              "scope": "current typed points, circles and polygons; circles on non-square pixels use 128-vertex polygons; no lung masks or history",
               "empty_shapes_mean": "no exported spatial shapes; not a negative diagnosis",
               "images": [], "records": []}
     first = temporary / readers[0]

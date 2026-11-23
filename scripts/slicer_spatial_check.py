@@ -78,10 +78,10 @@ try:
     w.fitImage()
     events()
     first_id = w.cases[0]["case_id"]
-    w.circleButton.click()
+    w.markups.start("circle")
     w.deleteMarkupButton.click()
     check(not w.markups.nodes and not w.spatialState, "cancel or delete an unplaced circle leaves no phantom annotation")
-    w.circleButton.click()
+    w.markups.start("circle")
     mouse(w, [1600, 1100, 0])
     mouse(w, [1800, 1300, 0])
     events(0.55)
@@ -102,7 +102,7 @@ try:
     w.renameMarkup("QA_CIRCLE")
     events(0.55)
     check(w.store.get(first_id, "reader-01")["spatial_annotations"][0]["label"] == "QA_CIRCLE", "renaming a circle autosaves")
-    w.regionButton.click()
+    w.markups.start("polygon")
     for position in ([600, 650, 0], [1000, 650, 0], [1100, 1100, 0], [650, 1250, 0]):
         mouse(w, position)
     mouse(w, [650, 1250, 0], "Right")
@@ -135,7 +135,7 @@ try:
     check(len(w.store.get(first_id, "reader-01")["spatial_annotations"]) == 1, "selected polygon deletion persists immediately")
     check(w.markupList.count == 1 and w.markupList.item(0).data(qt.Qt.UserRole) == point_id, "deleting a polygon removes only its list row")
     # Keep an unfinished region as a resumable draft across case switching.
-    w.regionButton.click()
+    w.markups.start("polygon")
     mouse(w, [650, 750, 0])
     mouse(w, [1100, 750, 0])
     w.finishMarkupButton.click()

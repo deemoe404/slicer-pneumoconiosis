@@ -88,6 +88,7 @@ try:
     w.selectCase(1)
     original = copy.deepcopy(w.currentRecord)
     f.qualityChoices.buttons[1].click()
+    f.stage.setCurrentIndex(1)
     for control in w.gradeSliders.values():
         control.slider.setSliderPosition(1)  # 0/0 is the second of the twelve grades.
         control.slider.triggerAction(qt.QAbstractSlider.SliderMove)

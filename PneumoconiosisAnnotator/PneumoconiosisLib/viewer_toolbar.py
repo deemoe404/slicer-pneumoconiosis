@@ -91,8 +91,8 @@ class ViewerToolbar:
 
     def updateMouseMode(self, *_):
         mode = self.interaction.GetCurrentInteractionMode()
-        self.windowLevelButton.setChecked(mode == self.interaction.AdjustWindowLevel)
-        self.transformButton.setChecked(mode == self.interaction.ViewTransform)
+        self.windowLevelButton.setChecked(not self.w.markups.point_type and mode == self.interaction.AdjustWindowLevel)
+        self.transformButton.setChecked(not self.w.markups.point_type and mode == self.interaction.ViewTransform)
 
     def updateControls(self):
         active = self.w.volume is not None and self.w.currentRecord is not None

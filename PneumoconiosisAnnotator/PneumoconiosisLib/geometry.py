@@ -42,6 +42,8 @@ def circle_contour(points, image, count=128):
 
 
 def measure(kind, points, image):
+    if kind == "opacity_point":
+        return None
     scale = image.get("measurement_scale") or measurement_scale({})
     xy = np.asarray(points, dtype=float)[:, :2] * scale["spacing"]
     if kind == "circle":

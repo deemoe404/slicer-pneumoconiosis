@@ -118,7 +118,7 @@ def run():
         check(list(red.mrmlSliceNode().GetXYZOrigin()) != origin or str(red.mrmlSliceNode().GetSliceToRAS()) != matrix,
               "native middle-button dragging pans the radiograph in transform mode")
         bar.fitButton.click()
-        w.circleButton.click()
+        w.pointButtons["p"].click()
         check(not bar.transformButton.isChecked() and not bar.windowLevelButton.isChecked(), "placing a point clears both viewing-mode indicators")
         bar.windowLevelButton.click()
         check(w.markups.placing_id is None and not w.markups.nodes, "returning to a viewing tool safely cancels an unplaced point")
@@ -187,6 +187,7 @@ def run():
               "quality radio choices, including clearing back to unread, autosave without changing the six ratings")
         saved = w.store.get(first_id, "reader-01")
         check("note" not in saved, "new records contain no text note field")
+        w.features.stage.setCurrentIndex(1)
         first_zones = w._zonesFromUI()
         check(saved["zones"] == first_zones, "grade changes autosave immediately")
         check(w.completeButton.property("completionState") == "ready", "satisfied required fields turn the completion action green")
@@ -213,6 +214,7 @@ def run():
         check(w.changeReader() and w._zonesFromUI() == first_zones, "switching reader restores original record")
         w.store.connection.executescript("CREATE TEMP TRIGGER reject_save BEFORE INSERT ON annotations BEGIN SELECT RAISE(ABORT, 'QA forced save failure'); END;")
         w.features.qualityChoices.buttons[2].click()
+        w.features.defects["吸气不足"].click()
         check(not w.selectCase(1) and w.currentIndex == 0, "save failure blocks case switch and retains current input")
         check(w.saveLabel.isVisible() and w.retryButton.isVisible(), "actual save errors and retry remain visible")
         check(w.completeButton.property("completionState") == "missing" and "save" in w.updateCompletionControls(),
@@ -230,6 +232,8 @@ def run():
         # Non-scorable is a valid result without mandatory text or audio.
         w.selectCase(2)
         w.features.qualityChoices.buttons[4].click()
+        w.features.defects["运动模糊"].click()
+        w.features.stage.setCurrentIndex(1)
         for zone in ZONES:
             rate(w, zone, "0/0")
         w.gradeSliders["RU"].notScorableButton.click()

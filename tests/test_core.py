@@ -25,10 +25,44 @@ class PersistenceTests(unittest.TestCase):
         self.store.close()
         self.temporary.cleanup()
 
+    def test_diagnosis_and_defects_are_per_reader_and_exported(self):
+        zones = {z: {"state": "not_scorable", "grade": None} for z in ZONES}
+        for reader, stage, defects in (("a", "未明确", ["运动模糊"]), ("b", "壹期", ["吸气不足", "伪影"])):
+            self.store.save("CXR-0", reader, zones, "complete", quality={"grade": 2, "defects": defects},
+                            diagnosis={"stage": stage, "note": reader})
+        folder = self.store.export(self.directory / "exports", ["CXR-0"])
+        for reader, stage, defects in (("a", "未明确", "运动模糊"), ("b", "壹期", "吸气不足|伪影")):
+            with (folder / reader / (reader + ".csv")).open(encoding="utf-8-sig") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows), 6)
+            self.assertTrue(all((row["diagnosis_stage"], row["diagnosis_note"], row["quality_defects"]) ==
+                                (stage, reader, defects) for row in rows))
+        for quality, diagnosis, message in (({"grade": 2}, {"stage": "未明确"}, "缺陷"),
+                ({"grade": 1}, {}, "最终诊断"), ({"grade": 3, "defects": ["其他"]}, {"stage": "壹期"}, "说明")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.store.save("CXR-0", "a", zones, "complete", quality=quality, diagnosis=diagnosis)
+        self.assertEqual(self.store.get("CXR-0", "a")["diagnosis"]["stage"], "未明确")
+
+    def test_display_only_save_of_legacy_complete_record(self):
+        zones = {z: {"state": "scored", "grade": "0/0"} for z in ZONES}
+        record = self.store.save("CXR-0", "a", zones, quality={"grade": 3})
+        for key in ("diagnosis", "updated_at"):
+            del record[key]
+        del record["quality"]["defects"]
+        record.update(schema_version=6, status="complete")
+        with self.store.connection:
+            self.store.connection.execute("UPDATE annotations SET payload_json=?", (json.dumps(record),))
+        saved = self.store.save("CXR-0", "a", zones, "complete", display={"zoom": 2}, quality=record["quality"])
+        self.assertEqual(saved["status"], "complete")
+        self.assertIsNone(saved["diagnosis"]["stage"])
+        zones["LU"]["grade"] = "1/1"
+        with self.assertRaisesRegex(ValueError, "缺陷"):
+            self.store.save("CXR-0", "a", zones, "complete", quality=record["quality"])
+
     def test_every_grade_survives_restart_as_text(self):
         for grade in GRADES:
             zones = {z: {"state": "scored", "grade": grade} for z in ZONES}
-            self.store.save("CXR-0", "reader-01", zones, "complete", quality={"grade": 1, "reason": ""})
+            self.store.save("CXR-0", "reader-01", zones, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 1, "reason": ""})
             self.store.close()
             self.store = AnnotationStore(self.directory)
             self.assertEqual(self.store.get("CXR-0", "reader-01")["zones"], zones)
@@ -44,7 +78,7 @@ class PersistenceTests(unittest.TestCase):
             validate_complete(zones)
         zones = {z: {"state": "not_scorable", "grade": None} for z in ZONES}
         validate_complete(zones)
-        saved = self.store.save("CXR-0", "reader-01", zones, "complete", quality={"grade": 4})
+        saved = self.store.save("CXR-0", "reader-01", zones, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 4, "defects": ["运动模糊"]})
         self.assertEqual(saved["status"], "complete")
         self.assertEqual(saved["audio"], [])
         self.assertNotIn("note", saved)
@@ -62,13 +96,13 @@ class PersistenceTests(unittest.TestCase):
         shape = self.spatial(points=[[100, 100, 0], [200, 200, 0]])
         pending = {"state": "pending_review"}
         issues = completion_issues(zones, None, [shape], pending, self.cases[0])
-        self.assertEqual(set(issues), {"ratings", "quality", "spatial", "partition"})
+        self.assertEqual(set(issues), {"ratings", "quality", "spatial", "partition", "diagnosis"})
         self.assertEqual(zones["RM"]["state"], "unread")
         for zone in ZONES[1:]:
             zones[zone] = {"state": "scored", "grade": "0/0"}
-        issues = completion_issues(zones, {"grade": 4}, [self.spatial()], None, self.cases[0])
+        issues = completion_issues(zones, {"grade": 4, "defects": ["运动模糊"]}, [self.spatial()], None, self.cases[0], {"stage": "未明确"})
         self.assertEqual(issues, {})
-        self.store.save("CXR-0", "reader-01", zones, "complete", quality={"grade": 4})
+        self.store.save("CXR-0", "reader-01", zones, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 4, "defects": ["运动模糊"]})
         self.assertEqual(self.store.get("CXR-0", "reader-01")["status"], "complete")
 
     def test_invalid_input_never_overwrites_saved_record(self):
@@ -99,7 +133,7 @@ class PersistenceTests(unittest.TestCase):
     def test_export_includes_unread_preserves_grades_and_protects_spreadsheets(self):
         zones = {z: {"state": "scored", "grade": GRADES[i]} for i, z in enumerate(ZONES)}
         shape = dict(self.spatial(), label='=HYPERLINK("example")')
-        self.store.save("CXR-0", "r", zones, "complete", quality={"grade": 1, "reason": ""}, spatial_annotations=[shape])
+        self.store.save("CXR-0", "r", zones, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 1, "reason": ""}, spatial_annotations=[shape])
         bundle = self.store.export(self.directory / "exports", [c["case_id"] for c in self.cases]) / "r"
         paths = [bundle / name for name in ("r.csv", "r.json", "r-spatial.csv", "r-images.csv")]
         rows = list(csv.DictReader(paths[0].read_text(encoding="utf-8-sig").splitlines()))
@@ -112,7 +146,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(package["records"][0]["zones"], zones)
         self.assertEqual(package["records"][1]["zones"], empty_zones())
         self.assertEqual(package["records"][0]["spatial_annotations"][0]["label"], '=HYPERLINK("example")')
-        self.assertEqual(package["schema_version"], 6)
+        self.assertEqual(package["schema_version"], 7)
         self.assertNotIn("note", package["records"][0])
         self.assertNotIn("/private/source", paths[1].read_text())
         self.assertEqual(len(package["history"]), 1)

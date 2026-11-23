@@ -54,21 +54,21 @@ class FeatureTests(unittest.TestCase):
         self.assertIsNone(self.store.get("CXR-0", "r")["quality"]["grade"])
         for grade in range(1, 5):
             record = self.store.save("CXR-0", "r", empty_zones(), quality={"grade": grade, "reason": "曝光偏白"})
-            self.assertEqual(record["quality"], {"grade": grade, "reason": "曝光偏白"})
+            self.assertEqual(record["quality"], {"grade": grade, "reason": "曝光偏白", "defects": []})
         self.assertIsNone(self.store.get("CXR-0", "other")["quality"]["grade"])
         self.assertIsNone(self.store.get("CXR-1", "r")["quality"]["grade"])
         for invalid in (0, 5, True, "1", 1.5):
             with self.assertRaises(ValueError):
                 validate_quality({"grade": invalid})
 
-    def test_completion_requires_quality_but_no_defect_reason(self):
+    def test_completion_accepts_structured_defects_without_free_text(self):
         with self.assertRaisesRegex(ValueError, "整片质量"):
             self.store.save("CXR-0", "r", self.scored, "complete")
         for grade in range(1, 5):
-            record = self.store.save("CXR-0", "r", self.scored, "complete", quality={"grade": grade, "reason": ""})
+            record = self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "未明确"}, quality={"grade": grade, "reason": "", "defects": ["覆盖不全"]})
             self.assertEqual(record["status"], "complete")
-            self.assertEqual(record["quality"], {"grade": grade, "reason": ""})
-        record = self.store.save("CXR-0", "r", self.scored, "complete", quality={"grade": 3, "reason": "吸气不足"})
+            self.assertEqual(record["quality"], {"grade": grade, "reason": "", "defects": ["覆盖不全"]})
+        record = self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 3, "reason": "吸气不足", "defects": ["吸气不足"]})
         self.assertEqual(record["quality"]["reason"], "吸气不足")
 
     def test_six_zones_use_apex_to_dome_and_cover_exactly_the_lung_masks(self):
@@ -94,9 +94,9 @@ class FeatureTests(unittest.TestCase):
     def test_clinician_confirmation_and_source_binding_are_enforced(self):
         partition = self.partition()
         with self.assertRaisesRegex(ValueError, "确认分区"):
-            self.store.save("CXR-0", "r", self.scored, "complete", quality={"grade": 1}, partition=partition)
+            self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 1}, partition=partition)
         partition.update(state="confirmed", confirmed_at="2026-10-25T00:00:00+00:00", confirmed_by="r")
-        record = self.store.save("CXR-0", "r", self.scored, "complete", quality={"grade": 1}, partition=partition)
+        record = self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 1}, partition=partition)
         self.assertEqual(record["partition"]["state"], "confirmed")
         self.assertEqual(set(record["partition"]["pixel_counts"]), set("123456"))
         with self.assertRaisesRegex(ValueError, "原始胸片"):

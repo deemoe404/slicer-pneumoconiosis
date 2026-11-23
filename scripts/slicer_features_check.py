@@ -82,7 +82,7 @@ try:
     check(f.qualityChoices.value is None, "whole-film quality starts unread without a fabricated grade")
     f.qualityChoices.buttons[3].click()
     events(.65)
-    check(w.store.get(first, "reader-01")["quality"] == {"grade": 3, "reason": ""}, "quality radio buttons automatically save a poor-quality grade without requiring a defect reason")
+    check(w.store.get(first, "reader-01")["quality"] == {"grade": 3, "reason": "", "defects": []}, "quality radio buttons automatically save a poor-quality grade without requiring a defect reason")
 
     f.recordButton.click()
     wait_for(lambda: f.recording_started is not None or f.last_audio_error is not None, 15)

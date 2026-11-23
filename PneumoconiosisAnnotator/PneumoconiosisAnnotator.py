@@ -21,7 +21,7 @@ from PneumoconiosisLib.core import (
 )
 from PneumoconiosisLib.markups import ImageMarkups
 from PneumoconiosisLib.features import CaseFeatures
-from PneumoconiosisLib.core import validate_quality
+from PneumoconiosisLib.core import OPACITY_TYPES, validate_quality
 from PneumoconiosisLib.partition import validate_partition
 from PneumoconiosisLib.grade_slider import GradeRuler, GradeSlider
 from PneumoconiosisLib.viewer_toolbar import ViewerToolbar
@@ -235,32 +235,38 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         ratings_layout.setSpacing(4)
         ratings_layout.setContentsMargins(10, 12, 10, 8)
         self.gradeSliders = {}
-        for zone in ZONES:
-            if zone == "LU":
-                divider = qt.QFrame(ratings)
-                divider.setFixedHeight(1)
-                divider.setStyleSheet("background:#e6ebf2; border:none; margin:0 2px;")
-                ratings_layout.addWidget(divider)
-            control = GradeSlider(ZONE_NAMES[zone], self.ratingChanged, ratings)
-            self.gradeSliders[zone] = control
-            ratings_layout.addWidget(control)
-        self.gradeRuler = GradeRuler(self.gradeSliders[ZONES[0]].slider, ratings)
-        ratings_layout.insertWidget(0, self.gradeRuler)
+        columns = qt.QHBoxLayout()
+        ratings_layout.addLayout(columns)
+        for side, title in (("R", "患者右肺"), ("L", "患者左肺")):
+            column = qt.QVBoxLayout()
+            columns.addLayout(column, 1)
+            column.addWidget(qt.QLabel(title))
+            for zone in (z for z in ZONES if z.startswith(side)):
+                control = GradeSlider(ZONE_NAMES[zone], self.ratingChanged, ratings)
+                self.gradeSliders[zone] = control
+                column.addWidget(control)
+            ruler = GradeRuler(self.gradeSliders[side + "U"].slider, ratings)
+            column.insertWidget(1, ruler)
+            if side == "R":
+                self.gradeRuler = ruler
         self.layout.addWidget(ratings)
+        self.layout.addWidget(self.features.diagnosisWidget)
         self.layout.addWidget(self.features.partitionWidget)
 
         spatial = qt.QGroupBox("小阴影标注")
         self.spatialGroup = spatial
         spatial_layout = qt.QVBoxLayout(spatial)
         tools = qt.QHBoxLayout()
-        self.circleButton = qt.QPushButton("+圆形小阴影")
-        self.regionButton = qt.QPushButton("+不规则小阴影")
-        self.finishMarkupButton = qt.QPushButton("结束绘制")
-        self.circleButton.connect("clicked()", lambda: self.markups.start("circle"))
-        self.regionButton.connect("clicked()", lambda: self.markups.start("polygon"))
-        self.finishMarkupButton.connect("clicked()", self.finishOrContinueMarkup)
-        for button in (self.circleButton, self.regionButton, self.finishMarkupButton):
+        self.pointButtons = {}
+        for label in OPACITY_TYPES:
+            button = qt.QPushButton(label)
+            button.setCheckable(True)
+            button.connect("clicked()", lambda label=label: self.markups.start_points(label))
             tools.addWidget(button)
+            self.pointButtons[label] = button
+        self.finishMarkupButton = qt.QPushButton("结束绘制")
+        self.finishMarkupButton.connect("clicked()", self.finishOrContinueMarkup)
+        tools.addWidget(self.finishMarkupButton)
         spatial_layout.addLayout(tools)
         self.markupList = qt.QListWidget()
         self.markupList.setAccessibleName("小阴影标注列表")
@@ -276,11 +282,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.markupNameEdit.setMaxLength(80)
         self.markupNameEdit.connect("textEdited(QString)", self.renameMarkup)
         selection.addWidget(self.markupNameEdit, 1)
+        self.pointType = qt.QComboBox()
+        self.pointType.addItems(list(OPACITY_TYPES))
+        self.pointType.connect("currentIndexChanged(int)", lambda index: self.renameMarkup(OPACITY_TYPES[index]))
+        selection.addWidget(self.pointType)
         self.deleteMarkupButton = qt.QPushButton("删除")
         self.deleteMarkupButton.connect("clicked()", self.deleteMarkup)
         selection.addWidget(self.deleteMarkupButton)
         spatial_layout.addLayout(selection)
-        self.spatialHint = qt.QLabel("圆形：点选直径两端；多边形：依次点选边界，右键结束。\n拖动控制点可调整，大小随之更新。")
+        self.spatialHint = qt.QLabel("选择类型后在胸片上点选小阴影，Esc 结束；结束后可拖动点。")
         self.spatialHint.setWordWrap(True)
         self.spatialHint.setStyleSheet("color:#7d8899; font-size:11px;")
         spatial_layout.addWidget(self.spatialHint)
@@ -403,7 +413,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.caseCombo.clear()
         for control in self.gradeSliders.values():
             control.set_value("unread")
-        self.features.qualityChoices.set_value(None)
+        self.features.restore_reading({}, {})
         self.updating = False
 
     @blocking("正在打开胸片目录…")
@@ -632,7 +642,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 draft = record is not None and shape_issue(kind, record["points_ijk"])
                 suffix = " · 草稿" if draft else (" · 待放置" if count == 0 else "")
                 size = measurement_text(measure(kind, record["points_ijk"], self.cases[self.currentIndex])) if record and not draft else ""
-                text = ("圆形 · " if kind == "circle" else "多边形 · ") + node.GetName() + suffix + (" · " + size if size else "")
+                text = {"circle": "圆形 · ", "polygon": "多边形 · ", "opacity_point": "点 · "}[kind] + node.GetName() + suffix + (" · " + size if size else "")
                 item = self.markupList.item(row)
                 item.setText(text)
                 item.setToolTip(text)
@@ -647,10 +657,16 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             else:
                 self.markupList.verticalScrollBar().setValue(scroll)
             selected = self.markups.nodes.get(self.markups.selected_id)
-            placing = bool(self.markups.placing_id)
+            placing = bool(self.markups.placing_id or self.markups.point_type)
             active = self.volume is not None and self.currentRecord is not None
-            self.circleButton.setEnabled(active)
-            self.regionButton.setEnabled(active)
+            point = selected is not None and selected.GetAttribute("PneumoconiosisKind") == "opacity_point"
+            for label, button in self.pointButtons.items():
+                button.setEnabled(active)
+                button.setChecked(self.markups.point_type == label)
+            self.pointType.setVisible(point)
+            self.markupNameEdit.setVisible(not point)
+            if point:
+                self.pointType.setCurrentIndex(self.pointType.findText(selected.GetName()))
             self.markupList.setEnabled(active and bool(self.markups.nodes))
             self.deleteMarkupButton.setEnabled(active and selected is not None)
             self.markupNameEdit.setEnabled(active and selected is not None)
@@ -658,13 +674,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 self.markupNameEdit.setText(selected.GetName() if selected else "")
             self.finishMarkupButton.setText("结束绘制" if placing else "继续绘制")
             self.finishMarkupButton.setEnabled(active and (placing or (selected is not None and
-                (selected.GetAttribute("PneumoconiosisKind") == "polygon" or selected.GetNumberOfDefinedControlPoints() < 2))))
+                (selected.GetAttribute("PneumoconiosisKind") == "polygon" or (not point and selected.GetNumberOfDefinedControlPoints() < 2)))))
             if placing:
-                self.spatialHint.setText("圆形：点选直径两端；多边形：依次点选边界，右键结束。")
+                self.spatialHint.setText("单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
             else:
-                self.spatialHint.setText("圆形：点选直径两端；多边形：依次点选边界，右键结束。\n拖动控制点可调整，大小随之更新。")
+                self.spatialHint.setText("选择类型后在胸片上点选小阴影，Esc 结束；结束后可拖动点。")
         finally:
             self.spatialUpdating = False
+        if hasattr(self, "viewerToolbar"):
+            self.viewerToolbar.updateMouseMode()
         self.updateCompletionControls()
 
     def selectMarkup(self, row):
@@ -681,7 +699,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.flushSave()
 
     def finishOrContinueMarkup(self):
-        if self.markups.placing_id:
+        if self.markups.placing_id or self.markups.point_type:
             self.markups.finish()
             if self.flushSave():
                 record = next((r for r in self.currentRecord["spatial_annotations"] if r["id"] == self.markups.selected_id), None)
@@ -859,14 +877,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         partition = self.features.partition.state or self.features.partition_state
         zones = self._zonesFromUI()
         if active:
-            quality = {**self.currentRecord["quality"], "grade": self.features.qualityChoices.value}
+            quality = self.features.quality()
             issues = completion_issues(zones, quality,
-                                       self.spatialState, partition, self.cases[self.currentIndex])
+                                       self.spatialState, partition, self.cases[self.currentIndex], self.features.diagnosis())
             if self.features.audio_stop_error:
                 issues["audio"] = self.features.audio_stop_error
             if self.saveError:
                 issues["save"] = self.saveError
         for key, widget, title, optional in (
+            ("diagnosis", self.features.diagnosisWidget, "最终诊断结果", False),
             ("quality", self.features.qualityWidget, "整片质量", False),
             ("ratings", self.ratingsWidget, "六肺区评分", False),
             ("partition", self.features.partitionWidget, "肺野与六区", partition is None),

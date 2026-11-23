@@ -14,7 +14,7 @@
 
 根目录名为 `YYYYMMDD-HHMMSS-ffffff`，不含产品前缀或读者编号，内部按 `reader-01` 等读者编号分子目录。目录时间使用导出机器本地时间；JSON 的导出、保存及确认时间使用带时区的 ISO 8601 UTC 字符串，各读者的 `exported_at` 相同。
 
-只纳入在当前病例列表的当前记录或修改历史中有实际阅片内容的读者：六区任一区已评分 / 不可评价，质量等级或缺陷说明非空，有圆形 / 多边形标注、录音，或分区状态为 `edited` / `confirmed`。显示参数和空草稿不作为参与依据，只有 `pending_review` 的机器分区也不算。历史中的真实标注即使已从当前记录移除，仍保留该读者用于追溯。仅在当前病例列表之外有标注的读者不纳入；无人参与时导出报错，不发布空目录。
+只纳入在当前病例列表的当前记录或修改历史中有实际阅片内容的读者：六区任一区已评分 / 不可评价，诊断、质量等级、缺陷标签或说明非空，有分类点、圆形 / 多边形标注、录音，或分区状态为 `edited` / `confirmed`。显示参数和空草稿不作为参与依据，只有 `pending_review` 的机器分区也不算。历史中的真实标注即使已从当前记录移除，仍保留该读者用于追溯。仅在当前病例列表之外有标注的读者不纳入；无人参与时导出报错，不发布空目录。
 
 以下路径均相对于各自的读者子目录；`<reader_id>` 与子目录同名：
 
@@ -52,7 +52,7 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `schema_version` | 整数 `6` |
+| `schema_version` | 整数 `7` |
 | `standard` | 实现采用的参考规范标识：`GBZ 70-2015 + amendment 1` |
 | `exported_at` | 导出时间 |
 | `reader_id` | 该 JSON 对应的读者 |
@@ -75,8 +75,9 @@
 | `reading_state` | 当前导出记录的阅片状态：`complete`、`draft`、`unread`；当前无人工阅片内容为 `unread`，不把浏览或机器分区当作已评。此字段不添加到历史修订 |
 | `image` | 原图 `columns`、`rows`（像素）及 `measurement_scale` 尺度信息 |
 | `zones` | 六区评价，见下表 |
+| `diagnosis` | 当前读者的最终诊断，含 `stage` 和选填的 `note` |
 | `quality` | 整片质量对象 |
-| `spatial_annotations` | 圆形 / 多边形数组，允许为空 |
+| `spatial_annotations` | 分类点、圆形和多边形数组，允许为空 |
 | `partition` | 分区对象；未生成时为 `null` |
 | `audio` | 录音对象数组，允许为空 |
 | `display` | 随标注保存的显示状态；可以是空对象 |
@@ -124,7 +125,7 @@ JSON 保留 `0/1` 等原始字符串；CSV 使用 `P0_1`，防止表格软件转
 
 ### 整片质量
 
-`quality.grade` 是 `null` 或整数 1–4：1 优片、2 良片、3 差片、4 废片。未评为 `null`，不能用 0 替代。`quality.reason` 是可为空的字符串，最多 2000 字；界面没有原因输入框，此字段不是完成条件，也不要求差片 / 废片填写。导出的 `quality_reason` 可以为空。
+`quality.grade` 是 `null` 或整数 1–4：1 优片、2 良片、3 差片、4 废片。未评为 `null`，不能用 0 替代。`quality.reason` 是可为空的字符串，最多 2000 字；选「其他」时须填写。质量缺陷保存在 `quality.defects` 数组，CSV 用竖线连接，2–4 级提交时至少选择一项。导出的 `quality_reason` 可以为空。
 
 当前记录没有通用文字 `note` 字段。补充评价使用可选语音记录，相关变更见 [CHANGELOG](../CHANGELOG.md)。
 
@@ -135,11 +136,11 @@ JSON 保留 `0/1` 等原始字符串；CSV 使用 `P0_1`，防止表格软件转
 | 字段 | 含义 |
 | --- | --- |
 | `id` | 稳定 UUID，不能用列表行号代替 |
-| `kind` | `circle` 或 `polygon` |
+| `kind` | `opacity_point`、`circle` 或 `polygon` |
 | `label` | 非空名称，最多 80 字 |
 | `state` | `ready` 或 `draft`，由几何有效性计算 |
-| `points_ijk` | 圆形为直径的两个端点；多边形为有序 `[i, j, k]` 顶点数组 |
-| `measurement` | 草稿为 null；有效标注包含方法、单位、间距来源和尺寸值 |
+| `points_ijk` | 分类点仅有一个坐标；圆形为直径的两个端点；多边形为有序 `[i, j, k]` 顶点数组 |
+| `measurement` | 草稿和分类点为 null；有效轮廓包含方法、单位、间距来源和尺寸值 |
 
 坐标为**原始存储图像的零基像素中心**：I 是列、J 是行、K 固定为 0。左上像素中心是 `[0, 0, 0]`，右下像素中心是 `[columns-1, rows-1, 0]`。允许小数，保存精度为小数点后六位；边界范围含半像素外缘，即 I 在 `[-0.5, columns-0.5]`、J 在 `[-0.5, rows-0.5]`。显示的缩放、平移和窗宽窗位不改变该坐标系统。
 
@@ -183,7 +184,7 @@ JSON 保留 `0/1` 等原始字符串；CSV 使用 `P0_1`，防止表格软件转
 评分 CSV 的列顺序为：
 
 ```text
-case_id,reader_id,status,standard,quality_grade,quality_name,quality_reason,
+case_id,reader_id,status,standard,quality_grade,quality_name,quality_reason,quality_defects,diagnosis_stage,diagnosis_note,
 zone,zone_name,state,profusion_code,major_category,alternative_category,
 partition_state,audio_count,audio_paths,updated_at
 ```
@@ -201,15 +202,15 @@ measurement_method,measurement_unit,diameter,width,spacing_source
 
 ## 自动尺寸
 
-JSON schema_version=6。圆形 `kind=circle`，两个端点的 I/J 差分别乘以列 / 行间距，再计算欧氏距离，保存为 `measurement.diameter`，方法为 `circle_diameter`。圆形定义在该尺度对应的图像平面，Slicer 原生圆形与该尺度保持一致。多边形方法 `minimum_feret`，`width` 为经尺度变换的轮廓凸包的最小卡尺宽度。使用 SciPy ConvexHull，包含凹形轮廓、旋转和非等距像素。
+JSON schema_version=7。圆形 `kind=circle`，两个端点的 I/J 差分别乘以列 / 行间距，再计算欧氏距离，保存为 `measurement.diameter`，方法为 `circle_diameter`。圆形定义在该尺度对应的图像平面，Slicer 原生圆形与该尺度保持一致。多边形方法 `minimum_feret`，`width` 为经尺度变换的轮廓凸包的最小卡尺宽度。使用 SciPy ConvexHull，包含凹形轮廓、旋转和非等距像素。
 
-`image.measurement_scale` 和每个有效标注的 `measurement` 记录 `unit`、`spacing=[column,row]`、`source`、`calibration`。优先 PixelSpacing；其次 ImagerPixelSpacing（显示为探测器尺度）；无有效间距则 `[1,1]` / px。PixelSpacingCalibrationType 仅记录，不推测校准情况。数值由几何重新计算，未完成或无效轮廓的 measurement 为 null。CSV 在每个控制点行重复方法、单位、直径、宽度和间距来源。测量是影像上的几何量，不自动生成小阴影分类或诊断。
+`image.measurement_scale` 和每个有效轮廓的 `measurement` 记录 `unit`、`spacing=[column,row]`、`source`、`calibration`。优先 PixelSpacing；其次 ImagerPixelSpacing（显示为探测器尺度）；无有效间距则 `[1,1]` / px。PixelSpacingCalibrationType 仅记录，不推测校准情况。数值由几何重新计算，未完成或无效轮廓的 measurement 为 null。CSV 在每个控制点行重复方法、单位、直径、宽度和间距来源。测量是影像上的几何量，不自动生成小阴影分类或诊断。
 
 ## LabelMe 独立导出
 
 「导出 LabelMe」使用独立目录，不向普通研究导出包添加文件。根目录为 `YYYYMMDD-HHMMSS-ffffff`，读者子目录中的每张图像有一组同名 `<case_id>.png` 和 `<case_id>.json`，根目录另有 `export-report.json`。读者参与规则与普通导出相同；只转换当前记录，不转换修改历史。
 
-每图 JSON 的 LabelMe 字段为 `version`（兼容目标 `7.9.1`）、`flags`、`shapes`、`imagePath`、`imageData`、`imageHeight`、`imageWidth`。`imagePath` 是同目录 PNG 文件名，`imageData=null`。正方形像素上的圆形导出为 `shape_type=circle`，`points` 为圆心和圆周一点。非正方形像素上的物理圆在原图像素坐标中呈椭圆，导出为 `shape_type=polygon` 的 128 点轮廓，保持原始 PNG 尺寸和几何对应；额外保留 `source_kind=circle` 和直径两端 `source_points_ijk`。普通多边形导出为 `polygon` 并保留原顶点。每个形状均附 `measurement`。每个形状包含原标签 `label`、二维原图坐标 `points`、`group_id=null`、`flags={}`、`description=""` 和 `mask=null`。扩展字段 `case_id`、`reader_id` 与每形状 `annotation_id` 用于追溯；它们不是 LabelMe 的评分语义。
+每图 JSON 的 LabelMe 字段为 `version`（兼容目标 `7.9.1`）、`flags`、`shapes`、`imagePath`、`imageData`、`imageHeight`、`imageWidth`。`imagePath` 是同目录 PNG 文件名，`imageData=null`。分类点导出为 `shape_type=point`，标签保留医生选定的 p/q/r/s/t/u。正方形像素上的圆形导出为 `shape_type=circle`，`points` 为圆心和圆周一点。非正方形像素上的物理圆在原图像素坐标中呈椭圆，导出为 `shape_type=polygon` 的 128 点轮廓，保持原始 PNG 尺寸和几何对应；额外保留 `source_kind=circle` 和直径两端 `source_points_ijk`。普通多边形导出为 `polygon` 并保留原顶点。每个形状均附 `measurement`。每个形状包含原标签 `label`、二维原图坐标 `points`、`group_id=null`、`flags={}`、`description=""` 和 `mask=null`。扩展字段 `case_id`、`reader_id` 与每形状 `annotation_id` 用于追溯；它们不是 LabelMe 的评分语义。
 
 `flags.case_complete` 表示本项目的病例完成状态，`flags.has_skipped_shapes` 表示存在未转换的轮廓。有效形状保留顶点顺序和小数坐标，I/J 映射到 x/y，K=0 不写入；无效圆形或多边形的 ID、标签及原因保存在报告 `records[].skipped_shapes`。空形状列表不代表阴性；仅有评分、没有空间标注的病例也可能为空。
 
@@ -228,11 +229,11 @@ import numpy as np
 
 bundle = Path("导出文件夹") / "reader-01"
 data = json.loads(next(bundle.glob("*.json")).read_text(encoding="utf-8"))
-if data["schema_version"] != 6:
+if data["schema_version"] != 7:
     raise ValueError("不支持的导出封装版本")
 
 for record in data["records"]:
-    if record["schema_version"] != 6:
+    if record["schema_version"] not in (6, 7):
         raise ValueError("不支持的记录版本")
     print(record["case_id"], record["quality"]["grade"], record["zones"]["RU"])
     if record["partition"] is not None:

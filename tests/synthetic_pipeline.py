@@ -87,7 +87,7 @@ def restore_and_export(directory):
     paths = [bundle / (reader + suffix) for suffix in (".csv", ".json", "-spatial.csv", "-images.csv")]
     text = paths[1].read_text(encoding="utf-8")
     package = json.loads(text)
-    check(package["schema_version"] == 6 and len(package["records"]) == 1 and len(package["history"]) == 2,
+    check(package["schema_version"] == 7 and len(package["records"]) == 1 and len(package["history"]) == 2,
           "JSON contains the current record and both saved revisions", checks)
     exported = copy.deepcopy(package["records"][0])
     reference = exported["partition"].pop("zone_map")
@@ -180,7 +180,7 @@ def run(output, report):
         grades = ("0/-", "0/0", "0/1", "2/3", "3/3", "3/+")
         zones = {zone: {"state": "scored", "grade": grade} for zone, grade in zip(ZONES, grades)}
         try:
-            store.save(cases[0]["case_id"], "reader-01", zones, "complete", quality={"grade": 2}, partition=partition)
+            store.save(cases[0]["case_id"], "reader-01", zones, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 2, "defects": ["吸气不足"]}, partition=partition)
         except ValueError:
             check(store.get(cases[0]["case_id"], "reader-01") == draft, "unconfirmed partition cannot replace the saved draft as complete", checks)
         else:
@@ -190,9 +190,11 @@ def run(output, report):
         spatial = [{"id": uuid.uuid4().hex, "kind": "circle", "label": "演示圆形", "points_ijk": [[columns * .3, rows * .4, 0], [columns * .36, rows * .44, 0]]},
                    {"id": uuid.uuid4().hex, "kind": "polygon", "label": "演示区域",
                     "points_ijk": [[columns * i, rows * j, 0] for i, j in ((.60, .52), (.75, .53), (.74, .66), (.59, .65))]}]
+        spatial.append({"id": uuid.uuid4().hex, "kind": "opacity_point", "label": "p",
+                        "points_ijk": [[columns * .32, rows * .42, 0]]})
         audio = WaveRecording(project, cases[0]["case_id"], "reader-01", 16000)
         audio.write((np.sin(np.arange(3200) * 2 * np.pi * 440 / 16000) * 2000).astype("<i2").tobytes())
-        complete = store.save(cases[0]["case_id"], "reader-01", zones, "complete", quality={"grade": 2},
+        complete = store.save(cases[0]["case_id"], "reader-01", zones, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 2, "defects": ["吸气不足"]},
                               partition=partition, spatial_annotations=spatial, audio=[audio.finish()])
         check(complete["status"] == "complete", "explicit fixture scores, confirmation, points and synthetic PCM persist", checks)
     finally:

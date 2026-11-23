@@ -11,7 +11,7 @@ import qt
 import slicer
 
 from .assets import resolve_asset
-from .core import QUALITY_GRADES, utc_now
+from .core import QUALITY_DEFECTS, DIAGNOSES, QUALITY_GRADES, utc_now
 from .partition import validate_partition
 from .partition_view import ImagePartition
 from .workers import Worker
@@ -35,7 +35,7 @@ class CaseFeatures:
         layout = qt.QVBoxLayout(self.qualityWidget)
         layout.setSpacing(3)
         options = [(None, "未评"), *((grade, f"{grade} {name}") for grade, name in QUALITY_GRADES.items())]
-        self.qualityChoices = RadioChoices(self.qualityWidget, options, self.changed)
+        self.qualityChoices = RadioChoices(self.qualityWidget, options, self.grade_changed)
         row = qt.QHBoxLayout()
         row.setSpacing(4)
         for value, label in options:
@@ -43,6 +43,31 @@ class CaseFeatures:
             button.setAccessibleName("整片质量 · " + label)
             row.addWidget(button)
         layout.addLayout(row)
+
+        self.defects = {}
+        grid = qt.QGridLayout()
+        for index, name in enumerate(QUALITY_DEFECTS):
+            box = qt.QCheckBox(name)
+            box.connect("clicked(bool)", lambda checked, name=name: self.defect_changed(name, checked))
+            grid.addWidget(box, index // 3, index % 3)
+            self.defects[name] = box
+        layout.addLayout(grid)
+        self.reason = qt.QLineEdit()
+        self.reason.setPlaceholderText("质量缺陷说明（选择其他时必填）")
+        self.reason.setMaxLength(2000)
+        self.reason.connect("textEdited(QString)", self.changed)
+        layout.addWidget(self.reason)
+
+        self.diagnosisWidget = qt.QGroupBox("最终诊断结果")
+        layout = qt.QVBoxLayout(self.diagnosisWidget)
+        self.stage = qt.QComboBox()
+        self.stage.addItems(["未记录", *DIAGNOSES])
+        self.stage.connect("currentIndexChanged(int)", self.changed)
+        layout.addWidget(self.stage)
+        self.note = qt.QLineEdit()
+        self.note.setPlaceholderText("诊断备注（选填）")
+        self.note.connect("textEdited(QString)", self.changed)
+        layout.addWidget(self.note)
 
         self.partitionWidget = qt.QGroupBox("肺野与六区")
         layout = qt.QVBoxLayout(self.partitionWidget)
@@ -96,9 +121,44 @@ class CaseFeatures:
         self.audioTimer.setInterval(250)
         self.audioTimer.connect("timeout()", self.recording_time)
 
+    def grade_changed(self):
+        if self.restoring or not hasattr(self, "defects") or self.w.updating:
+            return
+        grade = self.qualityChoices.value
+        clear = self.defects["无明显缺陷"]
+        clear.setEnabled(grade == 1)
+        clear.setChecked(grade == 1 and not any(box.isChecked() for name, box in self.defects.items() if name != "无明显缺陷"))
+        self.changed()
+
+    def defect_changed(self, name, checked):
+        if checked:
+            for other, box in self.defects.items():
+                if other != name and "无明显缺陷" in (other, name):
+                    box.setChecked(False)
+        self.changed()
+
+    def quality(self):
+        return {"grade": self.qualityChoices.value, "reason": self.reason.text,
+                "defects": [name for name, box in self.defects.items() if box.isChecked()]}
+
+    def diagnosis(self):
+        return {"stage": self.stage.currentText if self.stage.currentIndex else None, "note": self.note.text}
+
+    def restore_reading(self, quality, diagnosis):
+        self.qualityChoices.set_value(quality.get("grade"))
+        for name, box in self.defects.items():
+            box.setChecked(name in quality.get("defects", []))
+        self.defects["无明显缺陷"].setEnabled(quality.get("grade") == 1)
+        missing = quality.get("grade") is not None and not quality.get("defects")
+        self.reason.setPlaceholderText("缺陷未记录 · 可勾选上方标签" if missing else "质量缺陷说明（选择其他时必填）")
+        self.reason.setText(quality.get("reason", ""))
+        self.stage.setCurrentIndex(self.stage.findText(diagnosis.get("stage") or "未记录"))
+        self.note.setText(diagnosis.get("note", ""))
+
     def changed(self, *_):
         if self.restoring or self.w.updating or self.w.currentRecord is None:
             return
+        self.reason.setPlaceholderText("质量缺陷说明（选择其他时必填）")
         self.w.currentRecord["status"] = "draft"
         self.w.dirty = True
         self.w.setSaveStatus("正在保存…")
@@ -115,7 +175,7 @@ class CaseFeatures:
             if cached and cached["source_sha256"] == self.w.cases[self.w.currentIndex]["source_sha256"]:
                 self.partition_state = copy.deepcopy(cached)
         try:
-            self.qualityChoices.set_value(record["quality"]["grade"])
+            self.restore_reading(record["quality"], record["diagnosis"])
             self.audio = copy.deepcopy(record["audio"])
             self.editPointsButton.setChecked(False)
             self.partition.restore(self.w.volume, self.partition_state, self.w.store.assets)
@@ -133,7 +193,7 @@ class CaseFeatures:
     def capture(self):
         if self.partition.state is not None:
             self.partition_state = self.partition.capture()
-        return {"quality": {**self.w.currentRecord["quality"], "grade": self.qualityChoices.value},
+        return {"quality": self.quality(), "diagnosis": self.diagnosis(),
                 "partition": self.partition_state, "audio": self.audio}
 
     def prepare_leave(self):
@@ -398,7 +458,7 @@ class CaseFeatures:
         editable = self.partition.state is not None
         recording = self.audio_worker is not None and self.audio_worker.process.state() != qt.QProcess.NotRunning
         playing = self.player is not None and self.player.process.state() != qt.QProcess.NotRunning
-        for control in (self.qualityWidget, self.recordButton):
+        for control in (self.qualityWidget, self.diagnosisWidget, self.recordButton):
             control.setEnabled(active)
         self.autoButton.setEnabled(active and not present and not self.jobs)
         self.editLungsButton.setEnabled(active and editable)

@@ -91,7 +91,7 @@ def run():
             events()
         w.fitImage()
         events()
-        w.circleButton.click()
+        w.markups.start("circle")
         mouse(w, [columns * .3, rows * .4, 0])
         check(w.markups.placing_id is not None, "first endpoint keeps circle placement active")
         mouse(w, [columns * .36, rows * .44, 0])
@@ -138,7 +138,7 @@ def run():
               "failed loading restores input access and retains the previous case")
         w._loadVolume = loader
         check(w.flushSave(), "annotation remains saveable after a loading failure")
-        w.circleButton.click()
+        w.markups.start("circle")
         mouse(w, [columns * .2, rows * .6, 0])
         w.finishMarkupButton.click()
         check(w.flushSave() and w.currentRecord["spatial_annotations"][-1]["state"] == "draft",

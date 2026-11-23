@@ -39,7 +39,7 @@ def check_segmentation(w, output, check, events):
         mouse(f.qualityChoices.buttons[3 if grade != 3 else 2])
         slider = w.gradeSliders["RU"].slider
         mouse(slider, qt.QPoint(slider.width - 6, slider.height // 2))
-        mouse(w.circleButton)
+        mouse(w.pointButtons["p"])
         mouse(w.nextButton)
         for kind in (qt.QEvent.KeyPress, qt.QEvent.KeyRelease):
             slicer.app.sendEvent(w.readerCombo, qt.QKeyEvent(kind, qt.Qt.Key_Down, qt.Qt.NoModifier))

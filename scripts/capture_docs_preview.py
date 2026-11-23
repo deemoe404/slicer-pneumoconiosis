@@ -77,16 +77,10 @@ def capture():
     if widget.features.jobs or widget.features.partition.state is None:
         raise RuntimeError("Demo lung segmentation failed or timed out: " + widget.saveLabel.text)
     partition = widget.features.partition.capture()
-    annotations = [
-        {"id": str(uuid.uuid4()), "kind": "circle", "label": "P1",
-         "points_ijk": [[columns * .3, rows * .4, 0], [columns * .36, rows * .44, 0]]},
-        {"id": str(uuid.uuid4()), "kind": "polygon", "label": "R1",
-         "points_ijk": [[columns * i, rows * j, 0] for i, j in ((.60, .52), (.75, .53), (.74, .66), (.59, .65))]},
-    ]
     zones = {zone: {"state": "scored", "grade": "0/0"} for zone in ZONES}
     widget.currentRecord = widget.store.save(
         widget.cases[0]["case_id"], widget.currentReader, zones,
-        quality={"grade": 2, "reason": ""}, partition=partition, spatial_annotations=annotations)
+        diagnosis={"stage": "未明确"}, quality={"grade": 2, "defects": ["吸气不足"]}, partition=partition)
     widget._populate()
     widget._restoreSpatial()
     widget.features.restore()
@@ -96,10 +90,67 @@ def capture():
     window.setWindowTitle("尘肺胸片标注 · 合成演示")
     window.resize(1450, 1050)
     slicer.util.setPythonConsoleVisible(False)
-    slicer.util.findChild(window, "PanelDockWidget").setMinimumWidth(520)
+    slicer.util.findChild(window, "PanelDockWidget").setMinimumWidth(720)
     events(.5)
     widget.fitImage()
     view = slicer.app.layoutManager().sliceWidget("Red").sliceView()
+    # Exercise Qt clicks in the displayed image (including high-DPI scaling).
+    ras = vtk.vtkMatrix4x4()
+    widget.volume.GetIJKToRASMatrix(ras)
+    inverse = vtk.vtkMatrix4x4()
+    inverse.DeepCopy(widget.markups.slice.GetXYToRAS())
+    inverse.Invert()
+    ratio = view.devicePixelRatioF()
+    # Use a non-default zoom/pan to verify placement through the slice transform.
+    node = widget.markups.slice
+    fx, fy, fz = node.GetFieldOfView()
+    node.SetFieldOfView(fx * .9, fy * .9, fz)
+    ox, oy, oz = node.GetXYZOrigin()
+    node.SetXYZOrigin(ox + 5, oy, oz)
+    node.UpdateMatrices()
+    events()
+    inverse.DeepCopy(node.GetXYToRAS())
+    inverse.Invert()
+    for label, i, j in (("p", .30, .4), ("p", .36, .44), ("q", .60, .52)):
+        if widget.markups.point_type != label:
+            widget.pointButtons[label].click()
+        x, y, _, _ = inverse.MultiplyPoint(ras.MultiplyPoint([columns*i, rows*j, 0, 1]))
+        pixel = qt.QPoint(round(x/ratio), round(view.height - 1 - y/ratio))
+        for kind, held in ((qt.QEvent.MouseButtonPress, qt.Qt.LeftButton), (qt.QEvent.MouseButtonRelease, qt.Qt.NoButton)):
+            event = qt.QMouseEvent(kind, qt.QPointF(pixel), qt.QPointF(view.mapToGlobal(pixel)),
+                                   qt.Qt.LeftButton, held, qt.Qt.NoModifier)
+            slicer.app.sendEvent(view, event)
+    slicer.app.sendEvent(widget.markups.escape, qt.QShortcutEvent(widget.markups.escape.key, widget.markups.escape.id()))
+    assert widget.markups.point_type is None
+    assert [p["label"] for p in widget.spatialState] == ["p", "p", "q"]
+    widget.pointType.setCurrentIndex(2)
+    assert widget.flushSave()
+    from PneumoconiosisLib.labelme_export import label_file
+    exported, skipped = label_file(widget.currentRecord)
+    assert not skipped and [p["label"] for p in exported["shapes"]] == ["p", "p", "r"]
+    for shape, (i, j) in zip(exported["shapes"], ((.30, .4), (.36, .44), (.60, .52))):
+        assert shape["shape_type"] == "point" and np.allclose(shape["points"][0], [columns*i, rows*j], atol=4)
+    ids = [p["id"] for p in widget.currentRecord["spatial_annotations"]]
+    start = tuple(round(v) for v in inverse.MultiplyPoint(ras.MultiplyPoint([columns*.60, rows*.52, 0, 1]))[:2])
+    end = tuple(round(v) for v in inverse.MultiplyPoint(ras.MultiplyPoint([columns*.64, rows*.55, 0, 1]))[:2])
+    interactor = view.interactorStyle().GetInteractor()
+    interactor.EnterEvent()
+    interactor.SetEventPosition(*start)
+    interactor.MouseMoveEvent()
+    slicer.util.clickAndDrag(view, "Left", start, end, steps=10)
+    events()
+    assert widget.flushSave()
+    moved = widget.currentRecord["spatial_annotations"][-1]
+    assert np.allclose(moved["points_ijk"][0][:2], [columns*.64, rows*.55], atol=4), moved
+    widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-02"))
+    assert widget.features.stage.currentIndex == 0 and not widget.spatialState
+    widget.features.stage.setCurrentIndex(1)
+    widget.features.qualityChoices.buttons[1].click()
+    assert widget.flushSave()
+    widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-01"))
+    assert widget.features.stage.currentText == "未明确" and widget.features.defects["吸气不足"].isChecked()
+    assert list(widget.markups.nodes) == ids
+    widget.fitImage()
     watermark = qt.QLabel("SYNTHETIC DEMO · 合成演示，非患者影像", view)
     watermark.setStyleSheet("color:#ffffff; background:#24394f; padding:8px 12px; font-size:16px;")
     watermark.adjustSize()

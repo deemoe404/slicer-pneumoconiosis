@@ -23,8 +23,12 @@ ZONE_NAMES = dict(zip(ZONES, ("右上", "右中", "右下", "左上", "左中", 
 GRADE_CODES = {grade: "P" + grade.replace("/", "_").replace("-", "minus").replace("+", "plus") for grade in GRADES}
 STANDARD = "GBZ 70-2015 + amendment 1"
 QUALITY_GRADES = {1: "优片", 2: "良片", 3: "差片", 4: "废片"}
+DIAGNOSES = ("无尘肺", "壹期", "贰期", "叁期", "未明确")
+QUALITY_DEFECTS = ("无明显缺陷", "曝光不足", "曝光过度", "运动模糊", "体位不正", "吸气不足", "覆盖不全", "伪影", "其他")
+OPACITY_TYPES = tuple("pqrstu")
 COORDINATES = {"system": "image_ijk", "units": "pixel", "index_base": 0,
                "axes": ["column", "row", "slice"], "origin": "center of top-left stored pixel",
+               "opacity_point": "one point; label is the reader-selected p/q/r/s/t/u type",
                "polygon": "ordered vertices; last vertex connects to first",
                "circle": "two diameter endpoints; circle in the measurement plane defined by image.measurement_scale"}
 
@@ -41,6 +45,7 @@ def has_reading_activity(record):
     """Ignore navigation/display saves and unreviewed machine-only partitions."""
     quality = record.get("quality") or {}
     return (any(zone["state"] in ("scored", "not_scorable") for zone in record["zones"].values())
+            or any((record.get("diagnosis") or {}).values()) or bool(quality.get("defects"))
             or quality.get("grade") is not None or bool(quality.get("reason", "").strip())
             or bool(record.get("spatial_annotations")) or bool(record.get("audio"))
             or (record.get("partition") or {}).get("state") in ("edited", "confirmed"))
@@ -84,7 +89,26 @@ def validate_quality(quality, complete=False):
         raise ValueError("质量缺陷说明最多 2000 字。")
     if complete and grade is None:
         raise ValueError("整片质量尚未评价。")
-    return {"grade": grade, "reason": reason}
+    defects = value.get("defects", [])
+    if not isinstance(defects, list) or any(d not in QUALITY_DEFECTS for d in defects):
+        raise ValueError("质量缺陷标签无效。")
+    if "无明显缺陷" in defects and (len(defects) != 1 or grade != 1):
+        raise ValueError("无明显缺陷只适用于1级，且不能与其他缺陷同时选择。")
+    if complete and grade != 1 and not defects:
+        raise ValueError("请选择至少一项胸片质量缺陷。")
+    if complete and "其他" in defects and not reason:
+        raise ValueError("请填写其他质量缺陷的说明。")
+    return {"grade": grade, "reason": reason, "defects": [d for d in QUALITY_DEFECTS if d in defects]}
+
+
+def validate_diagnosis(value, complete=False):
+    value = value or {}
+    stage = value.get("stage")
+    if stage is not None and stage not in DIAGNOSES:
+        raise ValueError("最终诊断选项无效。")
+    if complete and stage is None:
+        raise ValueError("请选择最终诊断结果。")
+    return {"stage": stage, "note": str(value.get("note", "")).strip()}
 
 
 def polygon_issue(points):
@@ -123,6 +147,8 @@ def polygon_issue(points):
 
 
 def shape_issue(kind, points):
+    if kind == "opacity_point":
+        return None if len(points) == 1 else "每个小阴影应有一个点。"
     return circle_issue(points) if kind == "circle" else polygon_issue(points)
 
 
@@ -137,8 +163,10 @@ def validate_spatial(annotations, image, complete=False):
             raise ValueError("空间标注编号重复。")
         ids.add(identifier)
         kind, label = annotation["kind"], str(annotation["label"]).strip()
-        if kind not in ("circle", "polygon") or not label or len(label) > 80:
+        if kind not in ("circle", "polygon", "opacity_point") or not label or len(label) > 80:
             raise ValueError("标注类型无效，或名称为空 / 超过 80 字。")
+        if kind == "opacity_point" and (label not in OPACITY_TYPES or len(annotation["points_ijk"]) != 1):
+            raise ValueError("小阴影需要一个点和有效类型。")
         positions = annotation["points_ijk"]
         if not positions or (kind == "circle" and len(positions) > 2):
             raise ValueError("圆形最多有两个直径端点；区域草稿至少需要一个顶点。")
@@ -159,12 +187,13 @@ def validate_spatial(annotations, image, complete=False):
     return result
 
 
-def completion_issues(zones, quality, spatial, partition, image):
+def completion_issues(zones, quality, spatial, partition, image, diagnosis=None):
     """Cheap form checks shared by live feedback and completion, without loading assets."""
     from .partition import validate_partition_confirmation
 
     issues = {}
     for area, validate in (
+        ("diagnosis", lambda: validate_diagnosis(diagnosis, complete=True)),
         ("ratings", lambda: validate_complete(zones)),
         ("quality", lambda: validate_quality(quality, complete=True)),
         ("spatial", lambda: validate_spatial(spatial, image, complete=True)),
@@ -294,29 +323,29 @@ class AnnotationStore:
         row = self.connection.execute("SELECT payload_json, updated_at FROM annotations WHERE case_id=? AND reader_id=?", (case_id, reader)).fetchone()
         if row:
             value = json.loads(row[0])
-            if any(s["kind"] not in ("circle", "polygon") for s in value.get("spatial_annotations", [])):
+            if any(s["kind"] not in ("circle", "polygon", "opacity_point") for s in value.get("spatial_annotations", [])):
                 raise ValueError("此病例含不支持的旧版标注，无法当作圆形读取。请使用独立的新标注项目；旧数据仍保留。")
             value.setdefault("spatial_annotations", [])
             value.setdefault("quality", {"grade": None, "reason": ""})
+            value.setdefault("diagnosis", validate_diagnosis(None))
             value.setdefault("partition", None)
             value.setdefault("audio", [])
-            if value["status"] == "complete" and value["quality"]["grade"] is None:
-                value["status"] = "draft"
             value["updated_at"] = row[1]
             return value
-        return {"schema_version": 6, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
-                "zones": empty_zones(), "spatial_annotations": [], "quality": {"grade": None, "reason": ""},
+        return {"schema_version": 7, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
+                "diagnosis": validate_diagnosis(None), "zones": empty_zones(), "spatial_annotations": [], "quality": {"grade": None, "reason": ""},
                 "partition": None, "audio": [], "status": "draft", "display": {}, "updated_at": None}
 
     def save(self, case_id, reader, zones, status="draft", display=None, spatial_annotations=None,
-             quality=None, partition=None, audio=None):
+             quality=None, partition=None, audio=None, diagnosis=None):
         reader = validate_reader(reader)
         zones = validate_zones(zones)
         if status not in ("draft", "complete"):
             raise ValueError("无效的病例状态。")
         if status == "complete":
             validate_complete(zones)
-        quality = validate_quality(quality, complete=status == "complete")
+        quality = validate_quality(quality)
+        diagnosis = validate_diagnosis(diagnosis)
         case_row = self.connection.execute("SELECT metadata_json FROM cases WHERE case_id=?", (case_id,)).fetchone()
         if not case_row:
             raise ValueError("病例不存在。")
@@ -335,14 +364,29 @@ class AnnotationStore:
                 raise ValueError("分区不对应当前原始胸片，已停止保存。")
             if partition["state"] == "confirmed" and partition.get("confirmed_by") != reader:
                 raise ValueError("分区确认不属于当前读者，请由当前读者重新确认。")
-        payload = {"schema_version": 6, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
+        payload = {"schema_version": 7, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
                    "zones": zones, "status": status, "display": display or {},
-                   "image": image, "spatial_annotations": spatial, "quality": quality,
+                   "diagnosis": diagnosis, "image": image, "spatial_annotations": spatial, "quality": quality,
                    "partition": partition, "audio": audio}
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
         timestamp = utc_now()
         with self.connection:
             row = self.connection.execute("SELECT payload_json FROM annotations WHERE case_id=? AND reader_id=?", (case_id, reader)).fetchone()
+            if status == "complete":
+                old = json.loads(row[0]) if row else {}
+                legacy = old.get("schema_version", 0) < 7 and old.get("status") == "complete"
+                unchanged_reading = (
+                    old.get("zones") == zones and old.get("spatial_annotations", []) == spatial
+                    and old.get("audio", []) == audio and old.get("partition") == partition
+                    and validate_quality(old.get("quality")) == quality and not any(diagnosis.values())
+                ) if legacy else False
+                if unchanged_reading:
+                    # Display-only saves retain the historical completion contract.
+                    old["display"] = payload["display"]
+                    encoded = json.dumps(old, ensure_ascii=False, sort_keys=True, allow_nan=False)
+                else:
+                    validate_quality(quality, complete=True)
+                    validate_diagnosis(diagnosis, complete=True)
             if not row or row[0] != encoded:
                 self.connection.execute("INSERT OR REPLACE INTO annotations VALUES (?, ?, ?, ?)", (case_id, reader, encoded, timestamp))
                 self.connection.execute("INSERT INTO revisions(case_id, reader_id, created_at, payload_json) VALUES (?, ?, ?, ?)", (case_id, reader, timestamp, encoded))
@@ -363,7 +407,7 @@ class AnnotationStore:
         for case_id, payload in rows:
             if case_id in active:
                 value = json.loads(payload)
-                result[case_id] = value["status"] if value.get("quality", {}).get("grade") is not None else "draft"
+                result[case_id] = value["status"]
         return result
 
     def recover_audio(self):
@@ -376,7 +420,7 @@ class AnnotationStore:
             if any(a["id"] == recording["id"] for a in record["audio"]):
                 continue
             self.save(case_id, reader, record["zones"], "draft", record["display"],
-                      record["spatial_annotations"], record["quality"], record["partition"], record["audio"] + [recording])
+                      record["spatial_annotations"], record["quality"], record["partition"], record["audio"] + [recording], record["diagnosis"])
             recovered += 1
         return recovered
 
@@ -421,7 +465,7 @@ class AnnotationStore:
                 for record in records:
                     record["image"] = dimensions[record["case_id"]]
                     record["reading_state"] = record["status"] if has_reading_activity(record) else "unread"
-                packages.append({"schema_version": 6, "standard": STANDARD, "exported_at": exported_at, "reader_id": reader,
+                packages.append({"schema_version": 7, "standard": STANDARD, "exported_at": exported_at, "reader_id": reader,
                                  "coordinate_system": COORDINATES, "grade_codes": GRADE_CODES, "zone_names": ZONE_NAMES,
                                  "quality_grades": QUALITY_GRADES, "records": records, "history": histories.get(reader, [])})
         return {"packages": packages, "images": images, "sources": sources}
@@ -475,7 +519,7 @@ class AnnotationStore:
         spatial_path = directory / (reader + "-spatial.csv")
         images_path = directory / (reader + "-images.csv")
         buffer = io.StringIO(newline="")
-        fields = ["case_id", "reader_id", "status", "standard", "quality_grade", "quality_name", "quality_reason",
+        fields = ["case_id", "reader_id", "status", "standard", "quality_grade", "quality_name", "quality_reason", "quality_defects", "diagnosis_stage", "diagnosis_note",
                   "zone", "zone_name", "state", "profusion_code", "major_category", "alternative_category",
                   "partition_state", "audio_count", "audio_paths", "updated_at"]
         writer = csv.DictWriter(buffer, fieldnames=fields)
@@ -488,6 +532,8 @@ class AnnotationStore:
                 row = {"case_id": record["case_id"], "reader_id": reader, "status": record["status"], "standard": STANDARD,
                        "quality_grade": record["quality"]["grade"] if record["quality"]["grade"] is not None else "",
                        "quality_name": QUALITY_GRADES.get(record["quality"]["grade"], ""), "quality_reason": record["quality"]["reason"],
+                       "quality_defects": "|".join(record["quality"].get("defects", [])),
+                       "diagnosis_stage": record["diagnosis"]["stage"] or "", "diagnosis_note": record["diagnosis"]["note"],
                        "zone": zone, "zone_name": ZONE_NAMES[zone], "state": value["state"],
                        "profusion_code": GRADE_CODES.get(grade, ""), "major_category": parts[0],
                        "alternative_category": parts[1], "updated_at": record["updated_at"] or "",
