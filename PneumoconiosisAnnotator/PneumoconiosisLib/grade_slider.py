@@ -6,6 +6,9 @@ from .core import GRADES
 GROUP_COLORS = ("#60768c", "#467ca7", "#596fa6", "#7a62a4")
 GROUP_BACKGROUNDS = ("#eef3f7", "#eaf3fb", "#edf0fa", "#f2edf9")
 
+RULER_TINTS = ("#ffffff", "#e5ebf2")
+
+
 class ClickToSetStyle(qt.QProxyStyle):
     """Use Qt's native absolute click and drag handling for the rating sliders."""
     def styleHint(self, hint, option=None, widget=None, returnData=None):
@@ -26,20 +29,20 @@ class GradeRuler(qt.QWidget):
         self.bands, self.headings = [], []
         for group in range(4):
             band = qt.QFrame(self)
-            band.setStyleSheet("background:#f0f3f7; border:1px solid #9eacbd; border-radius:2px;")
+            band.setStyleSheet(f"background:{RULER_TINTS[group % 2]}; border:1px solid #9eacbd; border-radius:2px;")
             heading = qt.QLabel(str(group), self)
             heading.setAlignment(qt.Qt.AlignCenter)
             heading.setStyleSheet("color:#35475e; font-size:12px; font-weight:600; background:transparent;")
             self.bands.append(band)
             self.headings.append(heading)
         self.labels = []
-        for grade in GRADES:
+        for index, grade in enumerate(GRADES):
             label = qt.QLabel(grade.split("/")[1].replace("-", "−"), self)
             label.setToolTip(grade)
             label.setAccessibleName(grade)
             label.setFont(font)
             label.setAlignment(qt.Qt.AlignCenter)
-            label.setStyleSheet("color:#394d65; background:#ffffff; border:1px solid #b9c4d1;")
+            label.setStyleSheet(f"color:#394d65; background:{RULER_TINTS[(index // 3) % 2]}; border:1px solid #b9c4d1;")
             self.labels.append(label)
         self.timer = qt.QTimer(self)
         self.timer.setSingleShot(True)
@@ -88,6 +91,11 @@ class GradeSlider(qt.QWidget):
         self.slider.setLayoutDirection(qt.Qt.LeftToRight)
         self.slider.setMinimumWidth(216)
         self.slider.setFixedHeight(26)
+        self.selectionMark = qt.QLabel("✓", self.slider)
+        self.selectionMark.setAttribute(qt.Qt.WA_TransparentForMouseEvents)
+        self.selectionMark.setAlignment(qt.Qt.AlignCenter)
+        self.selectionMark.setStyleSheet("background:#365f86; color:white; border-radius:3px; font-size:15px; font-weight:bold;")
+        self.selectionMark.hide()
         self._track_width = None
         self.style_track()
         self.slider.setRange(0, len(GRADES) - 1)
@@ -132,7 +140,7 @@ class GradeSlider(qt.QWidget):
         stops = []
         for cell in range(len(GRADES)):
             start, end = cell / len(GRADES), (cell + 1) / len(GRADES)
-            background = "#ffffff" if (cell // 3) % 2 == 0 else "#f0f3f7"
+            background = RULER_TINTS[(cell // 3) % 2]
             if cell:
                 line = "#778ba4" if cell % 3 == 0 else "#b9c4d1"
                 line_end = start + (2 if cell % 3 == 0 else 1) / width
@@ -170,7 +178,13 @@ class GradeSlider(qt.QWidget):
         self.notScorableButton.setChecked(self._value == "not_scorable")
 
     def show_value(self, value):
+        self.selectionMark.setVisible(value in GRADES)
         if value in GRADES:
+            index = GRADES.index(value)
+            step = self.slider.width / len(GRADES)
+            left = round(index * step)
+            self.selectionMark.setGeometry(left, (self.slider.height - 22) // 2,
+                                           round((index + 1) * step) - left, 22)
             group = GRADES.index(value) // 3
             color, background = GROUP_COLORS[group], GROUP_BACKGROUNDS[group]
         else:
@@ -208,6 +222,7 @@ class GradeSlider(qt.QWidget):
     def eventFilter(self, obj, event):
         if obj == self.slider and event.type() == qt.QEvent.Resize:
             self.style_track()
+            self.show_value(GRADES[self.slider.sliderPosition] if self.slider.isSliderDown() else self._value)
         if obj == self.slider and event.type() == qt.QEvent.Wheel:
             event.ignore()
             return True
