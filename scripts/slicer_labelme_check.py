@@ -189,13 +189,13 @@ def run():
         if sys.platform == "darwin":
             sys.path.insert(0, str(ROOT / "scripts"))
             from macos_native_picker import drive_native_picker
-            drive_native_picker(w.labelmeExport.button.click, destination)
+            drive_native_picker(w.labelmeExport.button.trigger, destination)
             visits.append(True)
         else:
             timer.connect("timeout()", choose_directory)
             timer.start(50)
             try:
-                w.labelmeExport.button.click()
+                w.labelmeExport.button.trigger()
             finally:
                 timer.stop()
         check(bool(visits) and w.labelmeExport.worker is not None, "button opens a directory picker and starts the actual worker")

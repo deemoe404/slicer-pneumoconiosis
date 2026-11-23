@@ -66,9 +66,8 @@ try:
     REPORT["project_directory"] = str(project)
     w.dataRoot = OUT / "spatial-settings"
     check(w.openDirectory(ROOT.parent / "2023Sample", project, "reader-01"), "open existing DX samples in an isolated spatial QA project")
-    check(w.layout.itemAt(0).widget() == w.headerWidget and w.layout.itemAt(1).widget() == w.features.audioWidget
-          and w.layout.itemAt(2).widget() == w.features.qualityWidget,
-          "voice recording sits below case navigation and directly above image quality")
+    check(w.layout.itemAt(0).widget() == w.lungPanels["L"] and w.reviewScroll.isAncestorOf(w.features.audioWidget),
+          "left lung scoring leads the image tools and voice notes belong to the review panel")
     window = slicer.util.mainWindow()
     window.resize(1400, 1000)
     slicer.util.setToolbarsVisible(False)

@@ -35,8 +35,11 @@ class ViewerToolbar:
             QFrame#PneumoViewerToolbar QToolButton:checked {background:#345773; border-color:#6898bd;}
             QFrame#PneumoViewerToolbar QToolButton:disabled {color:#7d8899;}
         """)
-        row = qt.QHBoxLayout(self.frame)
-        row.setContentsMargins(8, 4, 8, 4)
+        toolbar = qt.QVBoxLayout(self.frame)
+        toolbar.setContentsMargins(8, 3, 8, 3)
+        toolbar.setSpacing(2)
+        row = qt.QHBoxLayout()
+        toolbar.addLayout(row)
         row.setSpacing(4)
 
         self.windowLevelButton = self._button(row, "窗宽窗位", "在胸片上按住左键拖动，调整明暗和对比度。")
@@ -51,6 +54,10 @@ class ViewerToolbar:
         self.transformButton = self._button(row, "缩放 / 平移", "滚轮缩放；按住鼠标中键拖动平移。")
         self.transformButton.setCheckable(True)
         self.transformButton.connect("clicked()", lambda: self.setMouseMode(slicer.vtkMRMLInteractionNode.ViewTransform))
+        row.addStretch(1)
+        row = qt.QHBoxLayout()
+        row.setSpacing(4)
+        toolbar.addLayout(row)
         self.fitButton = self._button(row, "适应窗口", "显示完整胸片。")
         self.fitButton.connect("clicked()", self.w.fitImage)
         self.resetButton = self._button(row, "原始灰度", "恢复读取这张胸片时的窗宽、窗位与灰度映射。")

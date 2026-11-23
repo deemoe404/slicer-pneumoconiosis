@@ -147,35 +147,39 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
 
         self.layout.setContentsMargins(12, 8, 12, 8)
         self.headerWidget = qt.QWidget()
-        header = qt.QVBoxLayout(self.headerWidget)
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(4)
-        self.sourceLabel = qt.QLabel("胸片：尚未选择")
-        self.projectLabel = qt.QLabel("标注项目：尚未打开")
-        for label in (self.sourceLabel, self.projectLabel):
-            label.setWordWrap(True)
-            label.setTextFormat(qt.Qt.PlainText)
-            label.setTextInteractionFlags(qt.Qt.TextSelectableByMouse)
-            label.setSizePolicy(qt.QSizePolicy.Ignored, qt.QSizePolicy.Preferred)
-            header.addWidget(label)
-        project_row = qt.QHBoxLayout()
-        self.openButton = qt.QPushButton("选择胸片文件夹")
-        self.openButton.connect("clicked()", self.chooseDirectory)
-        self.newProjectButton = qt.QPushButton("新建项目")
-        self.newProjectButton.connect("clicked()", lambda: self.chooseProject(create=True))
-        self.openProjectButton = qt.QPushButton("打开项目")
-        self.openProjectButton.connect("clicked()", lambda: self.chooseProject(create=False))
-        for button in (self.openButton, self.newProjectButton, self.openProjectButton):
-            project_row.addWidget(button)
-        header.addLayout(project_row)
+        window = slicer.util.mainWindow()
+        header = qt.QHBoxLayout(self.headerWidget)
+        header.setContentsMargins(8, 3, 8, 3)
+        header.setSpacing(6)
+        self.caseBar = qt.QDockWidget("病例导航", window)
+        self.caseBar.setObjectName("PneumoconiosisCaseBar")
+        self.caseBar.setFeatures(qt.QDockWidget.NoDockWidgetFeatures)
+        self.caseBar.setAllowedAreas(qt.Qt.TopDockWidgetArea)
+        self.caseBar.setTitleBarWidget(qt.QWidget())
+        self.caseBar.setWidget(self.headerWidget)
+        window.addDockWidget(qt.Qt.TopDockWidgetArea, self.caseBar)
+        self.caseBar.hide()
+        project = qt.QToolButton()
+        project.setText("项目")
+        project.setPopupMode(qt.QToolButton.InstantPopup)
+        menu = qt.QMenu(project)
+        project.setMenu(menu)
+        header.addWidget(project)
+        self.openButton = menu.addAction("选择胸片文件夹")
+        self.openButton.connect("triggered()", self.chooseDirectory)
+        self.newProjectButton = menu.addAction("新建项目")
+        self.newProjectButton.connect("triggered()", lambda: self.chooseProject(create=True))
+        self.openProjectButton = menu.addAction("打开项目")
+        self.openProjectButton.connect("triggered()", lambda: self.chooseProject(create=False))
+        self.projectInfo = menu.addAction("项目信息")
+        self.projectInfo.connect("triggered()", lambda: qt.QMessageBox.information(window, "项目信息", self.projectInfo.toolTip))
+        menu.addSeparator()
         self.saveLabel = qt.QLabel("先选择胸片文件夹，再新建或打开标注项目。")
         self.saveLabel.setTextFormat(qt.Qt.PlainText)
         self.saveLabel.setWordWrap(True)
-        header.addWidget(self.saveLabel)
         self.retryButton = qt.QPushButton("重试保存")
         self.retryButton.connect("clicked()", self.flushSave)
         self.retryButton.hide()
-        header.addWidget(self.retryButton)
         case_row = qt.QHBoxLayout()
         case_row.setSpacing(4)
         self.caseCombo = qt.QComboBox()
@@ -195,11 +199,10 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.previousButton.connect("clicked()", lambda: self.selectCase(self.currentIndex - 1))
         self.nextButton.connect("clicked()", lambda: self.selectCase(self.currentIndex + 1))
         self.completeButton = qt.QPushButton("完成并下一例")
-        self.completeButton.setMinimumHeight(28)
+        self.completeButton.setMinimumHeight(48)
         self.completeButton.setStyleSheet("font-weight:600;")
         self.completeButton.connect("clicked()", self.completeCase)
-        case_row.addWidget(self.completeButton)
-        header.addLayout(case_row)
+        header.addLayout(case_row, 1)
 
         progress_row = qt.QHBoxLayout()
         progress_row.setSpacing(4)
@@ -215,18 +218,14 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.readerCombo.setToolTip("每位读者选择自己的编号，评分与标注分别保存。")
         self.readerCombo.connect("currentIndexChanged(int)", self.changeReader)
         progress_row.addWidget(self.readerCombo)
-        self.exportButton = qt.QPushButton("导出交付包")
+        self.exportButton = menu.addAction("导出交付包")
         self.exportButton.setToolTip("供医院交给研究者：所有参与读者的标注、附件和原片对照表；胸片另行交付。")
-        self.exportButton.connect("clicked()", self.chooseExport)
-        progress_row.addWidget(self.exportButton)
+        self.exportButton.connect("triggered()", self.chooseExport)
         self.labelmeExport = LabelmeExport(self, ROOT)
-        progress_row.addWidget(self.labelmeExport.button)
+        menu.addAction(self.labelmeExport.button)
         header.addLayout(progress_row)
-        self.layout.addWidget(self.headerWidget)
 
         self.features = CaseFeatures(self, ROOT)
-        self.layout.addWidget(self.features.audioWidget)
-        self.layout.addWidget(self.features.qualityWidget)
 
         self.gradeSliders = {}
         self.lungPanels = {}
@@ -255,12 +254,29 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.rightLungDock.setTitleBarWidget(qt.QWidget())
         container = qt.QWidget()
         rightLayout = qt.QVBoxLayout(container)
-        rightLayout.addWidget(self.lungPanels["R"])
-        rightLayout.addStretch(1)
+        self.reviewScroll = qt.QScrollArea()
+        self.reviewScroll.setWidgetResizable(True)
+        self.reviewScroll.setFrameShape(qt.QFrame.NoFrame)
+        self.reviewScroll.setHorizontalScrollBarPolicy(qt.Qt.ScrollBarAlwaysOff)
+        form = qt.QWidget()
+        formLayout = qt.QVBoxLayout(form)
+        formLayout.setContentsMargins(0, 0, 0, 0)
+        for group in (self.lungPanels["R"], self.features.qualityWidget,
+                      self.features.diagnosisWidget, self.features.audioWidget):
+            formLayout.addWidget(group)
+        formLayout.addStretch(1)
+        self.reviewScroll.setWidget(form)
+        container.setMinimumWidth(form.minimumSizeHint.width() + 38)
+        rightLayout.addWidget(self.reviewScroll, 1)
+        self.missingLabel = qt.QLabel()
+        self.missingLabel.setWordWrap(True)
+        rightLayout.addWidget(self.saveLabel)
+        rightLayout.addWidget(self.retryButton)
+        rightLayout.addWidget(self.missingLabel)
+        rightLayout.addWidget(self.completeButton)
         self.rightLungDock.setWidget(container)
         window.addDockWidget(qt.Qt.RightDockWidgetArea, self.rightLungDock)
         self.rightLungDock.hide()
-        self.layout.addWidget(self.features.diagnosisWidget)
         self.layout.addWidget(self.features.partitionWidget)
 
         spatial = qt.QGroupBox("小阴影标注")
@@ -269,7 +285,9 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         tools = qt.QHBoxLayout()
         self.pointButtons = {}
         for label in OPACITY_TYPES:
-            button = qt.QPushButton(label)
+            button = qt.QToolButton()
+            button.setText(label)
+            button.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
             button.setCheckable(True)
             button.connect("clicked()", lambda label=label: self.markups.start_points(label))
             tools.addWidget(button)
@@ -320,6 +338,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
 
     def enter(self):
         self.entered = True
+        self.caseBar.show()
         self.rightLungDock.show()
         self.viewerToolbar.applyInterface()
         probe = getattr(slicer.modules, "DataProbeInstance", None)
@@ -331,6 +350,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         red.sliceView().setBackgroundColor(qt.QColor("#15191f"))
 
     def exit(self):
+        self.caseBar.hide()
         self.rightLungDock.hide()
         self.prepareLeave()
         self.entered = False
@@ -347,6 +367,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.viewerToolbar.close()
         slicer.util.mainWindow().removeDockWidget(self.rightLungDock)
         self.rightLungDock.deleteLater()
+        slicer.util.mainWindow().removeDockWidget(self.caseBar)
+        self.caseBar.deleteLater()
         self.features.close()
         self.markups.close()
         if getattr(self, "closeGuard", None):
@@ -808,16 +830,42 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self.currentReader = reader
         return True
 
-    @blocking("正在检查并保存当前病例…")
     def completeCase(self):
         if self.currentRecord is None:
             return False
         issues = self.updateCompletionControls()
         # Saving/recording can be retried by this action; form errors need correction first.
-        form_issues = [message for area, message in issues.items() if area not in ("save", "audio")]
-        if form_issues:
-            self.showError("\n".join(form_issues))
+        if issues.keys() - {"save", "audio"}:
+            for area in ("ratings", "quality", "diagnosis", "partition", "spatial"):
+                if area not in issues:
+                    continue
+                if area == "ratings":
+                    target = next(control.slider for control in self.gradeSliders.values() if control.value == "unread")
+                elif area == "quality":
+                    quality = self.features.quality()
+                    if quality["grade"] is None:
+                        target = self.features.qualityChoices.buttons[1]
+                    elif not quality["defects"]:
+                        target = self.features.defects["曝光不足"]
+                    else:
+                        target = self.features.reason
+                else:
+                    target = {"diagnosis": self.features.stage.buttons["无尘肺"],
+                              "partition": self.features.confirmButton,
+                              "spatial": self.markupList}[area]
+                ancestor = target.parentWidget()
+                while ancestor and not isinstance(ancestor, qt.QScrollArea):
+                    ancestor = ancestor.parentWidget()
+                if ancestor:
+                    ancestor.ensureWidgetVisible(target)
+                target.setFocus(qt.Qt.OtherFocusReason)
+                self.showError(issues[area])
+                break
             return False
+        return self.saveCompletedCase()
+
+    @blocking("正在检查并保存当前病例…")
+    def saveCompletedCase(self):
         try:
             validate_complete(self._zonesFromUI())
             validate_spatial(self.spatialState, self.cases[self.currentIndex], complete=True)
@@ -905,7 +953,6 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             ("ratings", self.lungPanels["R"], "患者右肺", False),
             ("partition", self.features.partitionWidget, "肺野与六区", partition is None),
             ("spatial", self.spatialGroup, "小阴影标注", not self.spatialState),
-            ("audio", self.features.audioWidget, "语音备注", True),
         ):
             issue = issues.get(key)
             if key == "ratings":
@@ -917,18 +964,10 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 widget.setProperty("completionState", state)
                 name = "completion_" + key
                 widget.setObjectName(name)
-                color = "#b43e3e" if issue else "#207544"
                 widget.setStyleSheet(
-                    f"QGroupBox#{name} {{border:1px solid {color}; border-radius:4px; margin-top:1.1em;}}"
-                    f"QGroupBox#{name}::title {{subcontrol-origin:margin; left:6px; padding:0 3px; color:{color};}}"
-                    if active else "")
-                if key == "ratings":
-                    widget.setStyleSheet(
-                        f"QGroupBox#{name} {{background:#fbfcfe; border:1px solid #c6d0dc; border-radius:4px; margin-top:1.2em;}}"
-                        f"QGroupBox#{name}::title {{subcontrol-origin:margin; left:10px; padding:0 4px; color:#334155; font-weight:600;}}")
-            suffix = (" · 待完成" if issue else " · 可选 ✓" if optional else " ✓") if active else ""
-            if key == "ratings" and active:
-                suffix = f" · 已评 {count}/3" + (" ✓" if count == 3 else "")
+                    f"QGroupBox#{name} {{border:1px solid #c6d0dc; border-radius:4px; margin-top:1.2em;}}"
+                    f"QGroupBox#{name}::title {{subcontrol-origin:margin; left:8px; padding:0 4px; color:#334155; font-weight:600;}}")
+            suffix = f" · 已评 {count}/3" if key == "ratings" and active else ""
             widget.setTitle(title + suffix)
             widget.setToolTip(issue or ("此项可不填写。" if optional else "已满足完成条件。") if active else "请选择胸片目录。")
             widget.setAccessibleDescription(widget.toolTip)
@@ -938,21 +977,27 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         state = "missing" if issues else "ready" if active else "inactive"
         if self.completeButton.property("completionState") != state:
             self.completeButton.setProperty("completionState", state)
-            color, background = ("#b43e3e", "#fff1f1") if issues else ("#207544", "#edf8f0")
+            color, background = "#ffffff", "#365f86"
             self.completeButton.setStyleSheet(
                 f"QPushButton {{color:{color}; background-color:{background}; border:1px solid {color};"
                 "border-radius:4px; padding:4px 7px; font-weight:600;}" if active else "font-weight:600;")
         hint = "\n".join(issues.values()) if issues else "已满足完成条件，点击后保存并进入下一例。"
+        missing = []
+        if "ratings" in issues:
+            missing.extend(ZONE_NAMES[z] + "区" for z in ZONES if zones[z]["state"] == "unread")
+        names = {"quality": "整片质量", "diagnosis": "最终诊断", "partition": "肺野分区确认", "spatial": "小阴影标注", "audio": "语音备注"}
+        missing.extend(name for key, name in names.items() if key in issues)
+        self.missingLabel.setText("待完成：" + "、".join(missing))
+        self.missingLabel.setVisible(bool(missing) and not self.saveError)
         self.completeButton.setToolTip(hint if active else "请选择胸片目录。")
         self.completeButton.setAccessibleDescription(self.completeButton.toolTip)
         return issues
 
     def updateControls(self):
         active = self.currentIndex >= 0 and self.volume is not None
-        self.sourceLabel.setText("胸片：" + (str(self.sourceDirectory) if self.sourceDirectory else "尚未选择"))
-        self.projectLabel.setText("标注项目：" + (str(self.store.directory) if self.store else "尚未打开"))
-        self.sourceLabel.setToolTip(self.sourceLabel.text)
-        self.projectLabel.setToolTip(self.projectLabel.text)
+        source = str(self.sourceDirectory) if self.sourceDirectory else "尚未选择"
+        project = str(self.store.directory) if self.store else "尚未打开"
+        self.projectInfo.setToolTip(f"胸片文件夹：{source}\n标注项目：{project}")
         self.newProjectButton.setEnabled(self.sourceDirectory is not None)
         self.openProjectButton.setEnabled(self.sourceDirectory is not None)
         self.labelmeExport.update_controls()

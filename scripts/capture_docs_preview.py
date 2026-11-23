@@ -61,6 +61,8 @@ def capture():
     ds.WindowCenter, ds.WindowWidth = 2048, 4096
     ds.PixelData = pixels.astype("<u2").tobytes()
     ds.save_as(ds.filename, enforce_file_format=True)
+    ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = generate_uid()
+    ds.save_as(str(source / "synthetic-next.dcm"), enforce_file_format=True)
 
     slicer.util.selectModule("PneumoconiosisAnnotator")
     widget = slicer.app.moduleManager().module("PneumoconiosisAnnotator").widgetRepresentation().self()
@@ -91,7 +93,6 @@ def capture():
     window.setWindowTitle("尘肺胸片标注 · 合成演示")
     window.resize(1450, 1050)
     slicer.util.setPythonConsoleVisible(False)
-    slicer.util.findChild(window, "PanelDockWidget").setMinimumWidth(410)
     events(.5)
     widget.fitImage()
     view = slicer.app.layoutManager().sliceWidget("Red").sliceView()
@@ -161,12 +162,41 @@ def capture():
     watermark.adjustSize()
     watermark.move(20, 20)
     watermark.show()
-    events(.4)
+    for width, height in ((1366, 768), (1920, 1080)):
+        window.setFixedSize(width, height)
+        events(.3)
+        assert (window.width, window.height) == (width, height), (window.width, window.height, window.minimumSizeHint)
+        widget.fitImage()
+        events(.2)
+        pos = widget.completeButton.mapTo(window, qt.QPoint(0, 0))
+        assert widget.completeButton.height >= 48 and pos.y() > height * .75
+        scroll = widget.reviewScroll.verticalScrollBar()
+        scroll.setValue(scroll.maximum)
+        events()
+        assert widget.completeButton.mapTo(window, qt.QPoint(0, 0)) == pos
+        scroll.setValue(0)
+        assert widget.features.audioWidget.collapsed
+        assert widget.features.diagnosisWidget.width >= widget.features.diagnosisWidget.minimumSizeHint.width()
+        assert window.grab().save(str(fixture / f"layout-{width}x{height}.png"))
     destination = ROOT / "docs" / "img" / "main.png"
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not window.grab().save(str(destination)):
         raise RuntimeError("Documentation screenshot could not be saved")
     print("Synthetic documentation screenshot: " + str(destination), flush=True)
+    assert not widget.completeCase() and "确认" in widget.saveLabel.text
+    events()
+    assert window.focusWidget() == widget.features.confirmButton, window.focusWidget()
+    assert widget.features.confirm_partition()
+    cid = widget.currentRecord["case_id"]
+    widget.store.connection.executescript("CREATE TEMP TRIGGER reject_save BEFORE INSERT ON annotations BEGIN SELECT RAISE(ABORT, 'test save failure'); END;")
+    widget.features.stage.buttons["无尘肺"].click()
+    assert not widget.flushSave() and widget.retryButton.isVisible()
+    widget.store.connection.execute("DROP TRIGGER reject_save")
+    widget.retryButton.click()
+    assert not widget.saveError
+    assert widget.completeCase() and widget.currentIndex == 1
+    assert widget.store.get(cid, "reader-01")["status"] == "complete"
+    print("Layout and workflow checks passed: " + str(fixture), flush=True)
     widget.cleanup()
 
 

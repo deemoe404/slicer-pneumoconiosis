@@ -7,6 +7,7 @@ import time
 import uuid
 
 import numpy as np
+import ctk
 import qt
 import slicer
 
@@ -102,7 +103,9 @@ class CaseFeatures:
         layout.addLayout(row)
         self.partition = ImagePartition(self.partition_edited, self.w.showError)
 
-        self.audioWidget = qt.QGroupBox("语音备注")
+        self.audioWidget = ctk.ctkCollapsibleButton()
+        self.audioWidget.text = "语音备注"
+        self.audioWidget.collapsed = True
         layout = qt.QVBoxLayout(self.audioWidget)
         layout.setSpacing(3)
         row = qt.QHBoxLayout()
@@ -420,6 +423,7 @@ class CaseFeatures:
         return True
 
     def update_audio_list(self):
+        self.audioWidget.text = f"语音备注 · {len(self.audio)} 条" if self.audio else "语音备注"
         selected = self.audioCombo.currentData
         self.audioCombo.clear()
         for index, recording in enumerate(self.audio):

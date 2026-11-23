@@ -119,9 +119,9 @@ try:
     selector.connect("timeout()", select_folder)
     selector.start(50)
     try:
-        w.openButton.click()
+        w.openButton.trigger()
         check(w.store is None and w.volume is None, "selecting images waits for a project")
-        w.newProjectButton.click()
+        w.newProjectButton.trigger()
     finally:
         selector.stop()
     selected = str(w.sourceDirectory) if w.sourceDirectory else None
@@ -191,7 +191,7 @@ try:
     selector.connect("timeout()", choose_labelme)
     selector.start(50)
     try:
-        w.labelmeExport.button.click()
+        w.labelmeExport.button.trigger()
     finally:
         selector.stop()
     check(labelme_visits and w.labelmeExport.worker is not None,

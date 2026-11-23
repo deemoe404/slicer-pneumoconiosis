@@ -47,7 +47,7 @@ def picker(button, name, directory=None):
     if sys.platform == "darwin":
         sys.path.insert(0, str(ROOT / "scripts"))
         from macos_native_picker import drive_native_picker
-        drive_native_picker(button.click, directory)
+        drive_native_picker(button.trigger, directory)
         check(True, "real macOS folder picker: " + name)
         return
     visited = []
@@ -64,7 +64,7 @@ def picker(button, name, directory=None):
     timer.connect("timeout()", select)
     timer.start(30)
     try:
-        button.click()
+        button.trigger()
     finally:
         timer.stop()
     check(visited, "real folder picker: " + name)
@@ -156,7 +156,7 @@ def run():
                "PneumoNewProjectDialog" if PHASE == "create" else "PneumoOpenProjectDialog", project)
         check(w.currentRecord is not None and w.store.directory == project.resolve(), "explicit project loads the first or last-read image")
         check(w.currentIndex == 0, "new projects start at the first image; reopening restores that nonfinal image")
-        check(str(source) in w.sourceLabel.text and str(project) in w.projectLabel.text and w.saveLabel.isVisible(),
+        check(str(source) in w.projectInfo.toolTip and str(project) in w.projectInfo.toolTip and w.saveLabel.isVisible(),
               "current source, project and save state stay visible")
         REPORT["case_id"] = w.currentRecord["case_id"]
         if PHASE == "create":

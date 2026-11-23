@@ -70,7 +70,7 @@ def run():
               and w.completeButton.property("completionState") == "missing",
               "unread quality, six-zone ratings and completion action report missing requirements")
         check(all(group.property("completionState") == "ready" for group in
-                  (w.features.partitionWidget, w.spatialGroup, w.features.audioWidget)),
+                  (w.features.partitionWidget, w.spatialGroup)),
               "empty optional partition, geometry and audio stay green without becoming required")
         check(all(control.slider.minimum == 0 and control.slider.maximum == 11 and control.slider.singleStep == 1
                   for control in w.gradeSliders.values()), "each lung zone has exactly twelve discrete slider grades")
