@@ -29,7 +29,7 @@ class DirectoryImportTests(unittest.TestCase):
             ds.Modality, ds.Rows, ds.Columns = "DX", 8, 8
             ds.SamplesPerPixel, ds.PhotometricInterpretation = 1, "MONOCHROME2"
             ds.save_as(path, enforce_file_format=True)
-            for helper in (root / "__MACOSX/2023 Sample/胸片.dcm", root / "._metadata/胸片.dcm",
+            for helper in (root / "__MACOSX/2023 Sample/胸片.dcm", root / "._metadata/胸片.dcm", root / "阅片标注/dicom-cache/test.dcm",
                            path.parent / "._胸片.dcm"):
                 helper.parent.mkdir(parents=True, exist_ok=True)
                 # A different payload under the same UID would normally stop import.

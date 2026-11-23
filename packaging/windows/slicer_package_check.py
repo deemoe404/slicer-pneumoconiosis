@@ -99,8 +99,7 @@ try:
 
     source = Path(os.environ["PNEUMO_TEST_DICOM_DIRECTORY"])
     check(w.sourceDirectory is None and w.store is None and w.volume is None, "launcher starts empty")
-    project = OUT / "annotation-project"
-    project.mkdir()
+    check(w.welcome.isVisible(), "welcome dialog opens from the installed launcher")
     picker_visits = []
     def select_folder():
         for dialog in slicer.util.findChildren(slicer.util.mainWindow(), name="PneumoCaseDirectoryDialog"):
@@ -110,24 +109,19 @@ try:
                 # can leave Windows in the parent directory without selecting it.
                 dialog.setDirectory(str(source))
                 dialog.accept()
-        for dialog in slicer.util.findChildren(slicer.util.mainWindow(), name="PneumoNewProjectDialog"):
-            if dialog.isVisible():
-                picker_visits.append(str(dialog.windowTitle))
-                dialog.setDirectory(str(project))
-                dialog.accept()
     selector = qt.QTimer()
     selector.connect("timeout()", select_folder)
     selector.start(50)
     try:
-        w.openButton.trigger()
-        check(w.store is None and w.volume is None, "selecting images waits for a project")
-        w.newProjectButton.trigger()
+        w.welcomeButton.click()
+        check(not w.welcome.isVisible() and w.store.directory == source.resolve() / "阅片标注",
+              "one folder selection opens the default project and dismisses welcome")
     finally:
         selector.stop()
     selected = str(w.sourceDirectory) if w.sourceDirectory else None
     REPORT["folder_picker"] = {"expected": str(source), "selected": selected,
                               "visits": len(picker_visits), "case_count": len(w.cases)}
-    check(bool(picker_visits) and selected is not None and Path(selected).resolve() == source.resolve()
+    check(len(picker_visits) == 1 and selected is not None and Path(selected).resolve() == source.resolve()
           and w.currentRecord is not None and len(w.cases) == 1,
           "Open Directory button and its real folder picker import a Unicode archive with Mac metadata")
     check(all("__MACOSX" not in Path(case["file_path"]).parts

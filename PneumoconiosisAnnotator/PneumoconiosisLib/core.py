@@ -217,6 +217,7 @@ def file_sha256(path):
 def scan_cases(source):
     """Index single-frame CR/DX images. Do not record patient names or identifiers."""
     import pydicom
+    from .project import DEFAULT_PROJECT_NAME
 
     source = Path(source).expanduser().resolve()
     if not source.is_dir():
@@ -227,7 +228,7 @@ def scan_cases(source):
     for directory, subdirectories, filenames in os.walk(source):
         # Finder ZIP archives contain AppleDouble files and a parallel resource tree.
         subdirectories[:] = sorted(name for name in subdirectories
-                                   if name != "__MACOSX" and not name.startswith("._"))
+                                   if name not in ("__MACOSX", DEFAULT_PROJECT_NAME) and not name.startswith("._"))
         paths.extend(Path(directory) / name for name in filenames
                      if not name.startswith("._") and Path(name).suffix.lower() == ".dcm")
     paths.sort()

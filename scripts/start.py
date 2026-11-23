@@ -34,8 +34,9 @@ def start():
         if console is not None and console.parent() is not None:
             slicer.util.setPythonConsoleVisible(False)
         slicer.util.findChild(window, "PanelDockWidget").setMinimumWidth(370)
+        widget.showWelcome()
         status = {"initialized": True, "process_id": os.getpid(),
-                  "workflow_state": "empty", "source_directory": None, "project_directory": None,
+                  "workflow_state": "welcome", "source_directory": None, "project_directory": None,
                   "interface_language": "zh_CN", "selected_module": slicer.util.selectedModule(),
                   "ready": widget.currentIndex >= 0, "case_count": len(widget.cases),
                   "slicer": slicer.app.applicationVersion, "current_reader": widget.currentReader,

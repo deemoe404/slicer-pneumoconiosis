@@ -25,7 +25,8 @@ OUT = Path(os.environ["PNEUMO_WORKFLOW_OUT"])
 PHASE = os.environ.get("PNEUMO_WORKFLOW_PHASE", "create")
 OUT.mkdir(parents=True, exist_ok=True)
 REPORT = {"phase": PHASE, "checks": [], "status": "running"}
-source, project = OUT / "胸片", OUT / "标注项目"
+source = OUT / "胸片"
+project = source / "阅片标注"
 report_file = OUT / (PHASE + "-report.json")
 
 
@@ -43,11 +44,11 @@ def events(seconds=.15):
         time.sleep(.01)
 
 
-def picker(button, name, directory=None):
+def picker(action, name, directory=None):
     if sys.platform == "darwin":
         sys.path.insert(0, str(ROOT / "scripts"))
         from macos_native_picker import drive_native_picker
-        drive_native_picker(button.trigger, directory)
+        drive_native_picker(action, directory)
         check(True, "real macOS folder picker: " + name)
         return
     visited = []
@@ -64,7 +65,7 @@ def picker(button, name, directory=None):
     timer.connect("timeout()", select)
     timer.start(30)
     try:
-        button.trigger()
+        action()
     finally:
         timer.stop()
     check(visited, "real folder picker: " + name)
@@ -130,7 +131,6 @@ def run():
             subprocess.Popen([os.environ["PNEUMO_AX_PROBE"], str(os.getpid()), str(OUT / (PHASE + "-ax.json"))])
         if PHASE == "create":
             fixture()
-            project.mkdir()
         profile = Path(os.environ["PNEUMO_DATA_ROOT"])
         profile.mkdir(parents=True, exist_ok=True)
         (profile / "last-project.json").write_text(json.dumps({"source": str(source), "project": str(project)}))
@@ -142,20 +142,30 @@ def run():
         events()
         check(w.store is None and w.sourceDirectory is None and w.volume is None and w.references.volume is None,
               "startup ignores remembered project, sample images and reference library")
-        check(w.saveLabel.isVisible() and not w.exportButton.isEnabled() and not w.newProjectButton.isEnabled(),
-              "empty state explains the next step and disables editing/export")
+        check(w.welcome.isVisible() and not w.exportButton.isEnabled() and w.openProjectButton.isEnabled(),
+              "welcome opens with project recovery available from the workbench")
         if PHASE == "create":
-            window.grab().save(str(OUT / "empty.png"))
-        picker(w.openButton, "PneumoCaseDirectoryDialog", source)
-        check(w.store is None and w.volume is None and len(w.cases) == 2 and w.newProjectButton.isEnabled(),
-              "source selection scans images without creating a project or loading a case")
-        picker(w.newProjectButton, "PneumoNewProjectDialog")
-        check(w.store is None and not (project / "annotations.sqlite3").exists() if PHASE == "create" else w.store is None,
-              "cancelling project selection leaves the source-only state")
-        picker(w.newProjectButton if PHASE == "create" else w.openProjectButton,
-               "PneumoNewProjectDialog" if PHASE == "create" else "PneumoOpenProjectDialog", project)
-        check(w.currentRecord is not None and w.store.directory == project.resolve(), "explicit project loads the first or last-read image")
-        check(w.currentIndex == 0, "new projects start at the first image; reopening restores that nonfinal image")
+            w.welcome.grab().save(str(OUT / "welcome.png"))
+            picker(w.welcomeButton.click, "PneumoCaseDirectoryDialog")
+            check(w.welcome.isVisible() and not project.exists(), "cancel keeps welcome open without creating a project")
+            w.welcome.reject()
+            check(w.headerWidget.isVisible() and w.store is None, "closing welcome leaves the workbench available")
+            w.showWelcome()
+        if os.environ.get("PNEUMO_TEST_PICKED_SOURCE"):
+            # Test the selected-folder callback independently of OS accessibility permission.
+            pick_source = w.pickSource
+            try:
+                w.pickSource = lambda parent: str(source)
+                w.welcomeButton.click()
+            finally:
+                w.pickSource = pick_source
+        else:
+            picker(w.welcomeButton.click, "PneumoCaseDirectoryDialog", source)
+        check(not w.welcome.isVisible() and w.store.directory == project.resolve() and len(w.cases) == 2,
+              "one folder picker creates or opens the in-folder project")
+        check(w.currentIndex == (0 if PHASE == "create" else 1), "first image opens initially and last active image restores")
+        if PHASE == "create":
+            check(w.selectCase(1), "switch to another image before saving")
         check(str(source) in w.projectInfo.toolTip and str(project) in w.projectInfo.toolTip and w.saveLabel.isVisible(),
               "current source, project and save state stay visible")
         REPORT["case_id"] = w.currentRecord["case_id"]
@@ -207,6 +217,53 @@ def run():
                 raise AssertionError("wrong image batch was accepted")
             check(w.store.directory == project.resolve() and w.volume is not None and w.sourceDirectory == source.resolve(),
                   "failed project opening retains the active project and image")
+            original_volume = w.volume.GetID()
+            for name, expected in (("empty", "没有找到"), ("conflict", "空文件夹"),
+                                   ("corrupt", "损坏"), ("locked", "另一个窗口"), ("readonly", "无法写入")):
+                if name == "readonly" and sys.platform == "win32":
+                    continue  # Windows uses ACLs rather than POSIX directory write bits.
+                batch = OUT / name
+                batch.mkdir()
+                folder = batch / "阅片标注"
+                if name != "empty":
+                    shutil.copy2(next(source.glob("*.dcm")), batch / "one.dcm")
+                lock = None
+                if name in ("conflict", "corrupt", "locked"):
+                    folder.mkdir()
+                    if name == "conflict":
+                        (folder / "keep.txt").write_text("keep")
+                    elif name == "corrupt":
+                        (folder / "annotations.sqlite3").write_bytes(b"broken")
+                    else:
+                        from PneumoconiosisLib.core import AnnotationStore, scan_cases
+                        store = AnnotationStore(folder)
+                        store.import_cases(scan_cases(batch)[0])
+                        store.close()
+                        lock = qt.QLockFile(str(folder / "reader.lock"))
+                        assert lock.tryLock(0)
+                if name == "readonly":
+                    batch.chmod(0o555)
+                try:
+                    w.openDirectory(batch)
+                except ValueError as exc:
+                    check(expected in str(exc) and w.volume.GetID() == original_volume, name + " preserves the active image")
+                else:
+                    raise AssertionError(name + " should reject opening")
+                finally:
+                    if lock:
+                        lock.unlock()
+                    if name == "readonly":
+                        batch.chmod(0o755)
+                if name == "empty":
+                    check(not folder.exists(), "empty input creates no project")
+            legacy = OUT / "旧项目"
+            w.openDirectory(source, legacy, create=True)
+            w.features.qualityChoices.buttons[4].click()
+            assert w.flushSave()
+            assert w.openDirectory(source)
+            assert w.openDirectory(source, legacy, create=False)
+            check(w.currentRecord["quality"]["grade"] == 4, "external projects open without overwriting default progress")
+            assert w.openDirectory(source)
             w.readerCombo.setCurrentIndex(w.readerCombo.findData("reader-01"))
         w.references.set_visible(False)
         window.resize(1450, 1050)

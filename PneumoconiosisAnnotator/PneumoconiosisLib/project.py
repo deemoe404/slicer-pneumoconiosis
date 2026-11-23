@@ -4,6 +4,9 @@ from pathlib import Path
 import sqlite3
 
 
+DEFAULT_PROJECT_NAME = "阅片标注"
+
+
 def validate_project(directory, cases, *, create):
     directory = Path(directory).expanduser().resolve()
     if create:

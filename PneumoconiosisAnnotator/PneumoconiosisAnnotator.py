@@ -1,6 +1,7 @@
 """Simple single-frame chest-radiograph reader for independent six-zone research ratings."""
 from __future__ import annotations
 
+import sqlite3
 import logging
 import math
 import sys
@@ -31,7 +32,7 @@ from PneumoconiosisLib.runtime import data_directory
 from PneumoconiosisLib.labelme_export_view import LabelmeExport
 from PneumoconiosisLib.busy import BusyOverlay, blocking
 from PneumoconiosisLib.geometry import measure, measurement_text
-from PneumoconiosisLib.project import validate_project
+from PneumoconiosisLib.project import DEFAULT_PROJECT_NAME, validate_project
 from PneumoconiosisLib.directory_picker import choose_directory
 
 
@@ -167,14 +168,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         header.addWidget(project)
         self.openButton = menu.addAction("选择胸片文件夹")
         self.openButton.connect("triggered()", self.chooseDirectory)
-        self.newProjectButton = menu.addAction("新建项目")
+        self.welcome = None
+        self.newProjectButton = menu.addAction("新建到其他位置…")
         self.newProjectButton.connect("triggered()", lambda: self.chooseProject(create=True))
-        self.openProjectButton = menu.addAction("打开项目")
+        self.openProjectButton = menu.addAction("打开已有项目…")
         self.openProjectButton.connect("triggered()", lambda: self.chooseProject(create=False))
         self.projectInfo = menu.addAction("项目信息")
         self.projectInfo.connect("triggered()", lambda: qt.QMessageBox.information(window, "项目信息", self.projectInfo.toolTip))
         menu.addSeparator()
-        self.saveLabel = qt.QLabel("先选择胸片文件夹，再新建或打开标注项目。")
+        self.saveLabel = qt.QLabel("选择胸片文件夹即可开始阅片。")
         self.saveLabel.setTextFormat(qt.Qt.PlainText)
         self.saveLabel.setWordWrap(True)
         self.retryButton = qt.QPushButton("重试保存")
@@ -400,28 +402,68 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self.currentIndex = -1
         self.updateControls()
 
+    def showWelcome(self):
+        if self.welcome is None:
+            dialog = qt.QDialog(slicer.util.mainWindow())
+            dialog.setWindowTitle("欢迎使用尘肺胸片标注")
+            dialog.setWindowModality(qt.Qt.WindowModal)
+            dialog.setMinimumWidth(440)
+            layout = qt.QVBoxLayout(dialog)
+            layout.setContentsMargins(28, 24, 28, 24)
+            layout.setSpacing(14)
+            title = qt.QLabel("尘肺胸片标注")
+            title.setStyleSheet("font-size:23px; font-weight:600;")
+            layout.addWidget(title)
+            hint = qt.QLabel("标注进度保存在所选文件夹的「阅片标注」子文件夹。\n下次选择同一文件夹即可继续。")
+            layout.addWidget(hint)
+            self.welcomeError = qt.QLabel()
+            self.welcomeError.setWordWrap(True)
+            self.welcomeError.setTextFormat(qt.Qt.PlainText)
+            self.welcomeError.setStyleSheet("color:#ad403c;")
+            layout.addWidget(self.welcomeError)
+            self.welcomeButton = qt.QPushButton("选择胸片文件夹")
+            self.welcomeButton.setDefault(True)
+            self.welcomeButton.setMinimumHeight(44)
+            self.welcomeButton.connect("clicked()", self.chooseDirectory)
+            layout.addWidget(self.welcomeButton)
+            self.welcome = dialog
+        self.welcomeError.hide()
+        self.welcome.show()
+
+    def pickSource(self, parent):
+        initial = self.sourceDirectory or qt.QStandardPaths.writableLocation(qt.QStandardPaths.DocumentsLocation)
+        return choose_directory(parent, "选择胸片文件夹", initial, "PneumoCaseDirectoryDialog")
+
     def chooseDirectory(self):
-        initial = qt.QStandardPaths.writableLocation(qt.QStandardPaths.DocumentsLocation)
-        if self.sourceDirectory:
-            initial = str(self.sourceDirectory)
-        directory = choose_directory(slicer.util.mainWindow(), "选择胸片文件夹", initial, "PneumoCaseDirectoryDialog")
-        if directory:
-            try:
-                self.openDirectory(directory)
-            except Exception as exc:
-                logging.exception("Cannot open the selected chest-radiograph directory")
-                self.showError("打开失败：" + str(exc))
+        welcome = self.welcome if self.welcome and self.welcome.isVisible() else None
+        directory = self.pickSource(welcome or slicer.util.mainWindow())
+        if not directory:
+            return
+        try:
+            if self.openDirectory(directory):
+                if welcome:
+                    welcome.accept()
+                return
+            message = self.saveLabel.text
+        except Exception as exc:
+            logging.exception("Cannot open the selected chest-radiograph directory")
+            message = "打开失败：" + str(exc)
+        self.showError(message)
+        if welcome:
+            self.welcomeError.setText(message)
+            self.welcomeError.show()
 
     def chooseProject(self, create=False):
-        if self.sourceDirectory is None:
+        window = slicer.util.mainWindow()
+        source = self.pickSource(window)
+        if not source:
             return
         directory = choose_directory(
-            slicer.util.mainWindow(), "新建标注项目：选择或新建一个空文件夹" if create else "打开标注项目文件夹",
-            self.store.directory.parent if self.store else self.sourceDirectory.parent,
-            "PneumoNewProjectDialog" if create else "PneumoOpenProjectDialog", create=create)
+            window, "新建标注项目：选择或新建一个空文件夹" if create else "打开已有标注项目",
+            Path(source).parent, "PneumoNewProjectDialog" if create else "PneumoOpenProjectDialog", create=create)
         try:
             if directory:
-                self.openDirectory(self.sourceDirectory, directory, create=create)
+                self.openDirectory(source, directory, create=create)
         except Exception as exc:
             logging.exception("Cannot open annotation project")
             self.showError("项目未打开：" + str(exc))
@@ -459,24 +501,30 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         source = Path(source).resolve()
         cases, skipped = scan_cases(source)
         if projectDirectory is None:
-            self.clearProject(clearReferences=True)
-            self.sourceDirectory, self.cases = source, cases
-            self.setSaveStatus(f"已找到 {len(cases)} 张胸片。请新建或打开标注项目。")
-            self.updateControls()
-            return True
-        # Explicit programmatic callers may create a new project; the two UI
-        # actions always specify create so opening cannot silently initialize one.
+            projectDirectory = source / DEFAULT_PROJECT_NAME
+            if projectDirectory.is_symlink():
+                raise ValueError(f"默认保存位置是符号链接，请核对：{projectDirectory}")
         if create is None:
             create = not (Path(projectDirectory) / "annotations.sqlite3").exists()
+        if create and (Path(projectDirectory) / "reader.lock").is_file():
+            raise ValueError("标注项目正在使用或创建中，请先关闭另一个窗口并重试。")
         projectDirectory = validate_project(projectDirectory, cases, create=create)
-        projectDirectory.mkdir(parents=True, exist_ok=True)
+        write_error = f"无法写入标注项目：{projectDirectory}。可将胸片复制到可写目录，或从工作台「项目」菜单指定其他保存位置。"
+        try:
+            projectDirectory.mkdir(parents=True, exist_ok=True)
+        except PermissionError as exc:
+            raise ValueError(write_error) from exc
         same_project = self.store is not None and self.store.directory == projectDirectory
         project_lock = self.projectLock if same_project else qt.QLockFile(str(projectDirectory / "reader.lock"))
         project_lock.setStaleLockTime(0)
         if not same_project and not project_lock.tryLock(100):
+            if project_lock.error() != qt.QLockFile.LockFailedError:
+                raise ValueError(write_error)
             raise ValueError("这个标注项目正由另一个窗口使用，请先关闭那个窗口。")
         new_store = None
         try:
+            if (projectDirectory / "annotations.sqlite3").is_file():
+                validate_project(projectDirectory, cases, create=False)
             new_store = AnnotationStore(projectDirectory)
             new_store.import_cases(cases)
             recovered = new_store.recover_audio()
@@ -485,16 +533,19 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 raise ValueError("读者请选择 01–10。")
             last_id = new_store.preference("last_case:" + new_reader)
             index = next((i for i, case in enumerate(cases) if case["case_id"] == last_id), 0)
-            new_store.get(cases[index]["case_id"], new_reader)
-        except Exception:
+            record = new_store.get(cases[index]["case_id"], new_reader)
+            new_volume = self._loadVolume(cases[index], projectDirectory)
+        except Exception as exc:
             if new_store:
                 new_store.close()
             if not same_project:
                 project_lock.unlock()
+            if isinstance(exc, PermissionError) or isinstance(exc, sqlite3.OperationalError) and "readonly" in str(exc).lower():
+                raise ValueError(write_error) from exc
             raise
         if same_project:
             self.projectLock = None  # Reuse this window's lock through the transition.
-        self.clearProject()
+        self.clearProject(clearReferences=self.sourceDirectory != source)
         self.projectLock = project_lock
         self.sourceDirectory = source
         self.store, self.cases = new_store, cases
@@ -507,16 +558,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         for case_index, case in enumerate(cases):
             self.caseCombo.addItem(f"病例 {case_index + 1:03d} · {case['case_id'][-6:]}")
         self.updating = False
-        opened = self.selectCase(index)
+        self.displayCase(index, record, new_volume)
         self.updateControls()
         self.progressLabel.setToolTip(f"扫描时跳过 {skipped} 个非目标或重复文件。" if skipped else "")
-        if opened:
-            self.references.restore_once()
-            if recovered:
-                self.setSaveStatus(f"已保存 · 已恢复 {recovered} 段本地录音。")
-        return opened
+        self.references.restore_once()
+        if recovered:
+            self.setSaveStatus(f"已保存 · 已恢复 {recovered} 段本地录音。")
+        return True
 
-    def _loadVolume(self, case):
+    def _loadVolume(self, case, projectDirectory=None):
         from DICOMLib import DICOMUtils
         import ctk
         import numpy as np
@@ -527,7 +577,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         previous_selection = slicer.app.applicationLogic().GetSelectionNode().GetActiveVolumeID()
         created = None
         try:
-            with DICOMUtils.TemporaryDICOMDatabase(str(self.store.directory / "dicom-cache")) as db:
+            with DICOMUtils.TemporaryDICOMDatabase(str((projectDirectory or self.store.directory) / "dicom-cache")) as db:
                 indexer = ctk.ctkDICOMIndexer()
                 indexer.addFile(db, case["file_path"], False)
                 indexer.waitForImportFinished()
@@ -595,6 +645,9 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self._resetCombo()
             self.showError("读取失败：" + str(exc))
             return False
+        return self.displayCase(index, record, new_volume)
+
+    def displayCase(self, index, record, new_volume):
         old_volume = self.volume
         self.volume = new_volume
         self.currentIndex = index
@@ -998,8 +1051,6 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         source = str(self.sourceDirectory) if self.sourceDirectory else "尚未选择"
         project = str(self.store.directory) if self.store else "尚未打开"
         self.projectInfo.setToolTip(f"胸片文件夹：{source}\n标注项目：{project}")
-        self.newProjectButton.setEnabled(self.sourceDirectory is not None)
-        self.openProjectButton.setEnabled(self.sourceDirectory is not None)
         self.labelmeExport.update_controls()
         for control in [self.exportButton, self.caseCombo, self.readerCombo, self.completeButton, *self.lungPanels.values()]:
             control.setEnabled(active)

@@ -1,17 +1,35 @@
 #!/bin/zsh
 set -eu
 MODULE_PROJECT="$(cd -- "$(dirname -- "$0")" && pwd)"
-SLICER_APP="${SLICER_APP:-/Users/sam/Applications/3D Slicer 5.13.0 2026-10-22.app}"
+SLICER_APP="${SLICER_APP:-$HOME/Applications/3D Slicer 5.13.0 2026-10-22.app}"
 mkdir -p "$MODULE_PROJECT/local-data"
 MARKUPS_MODULES="$MODULE_PROJECT/local-data/extensions/ExtraMarkups/lib/Slicer-5.13/qt-loadable-modules"
 if [[ ! -f "$MARKUPS_MODULES/libqSlicerShapeModule.dylib" ]]; then
   print '缺少圆形工具依赖，请先运行 .venv/bin/python scripts/prepare_markups.py。'
   exit 1
 fi
-export DYLD_LIBRARY_PATH="$MARKUPS_MODULES${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-cd "$MODULE_PROJECT/local-data"
-exec "$SLICER_APP/Contents/MacOS/Slicer" \
-  --disable-settings --ignore-slicerrc --no-splash \
+runtime_dir="$MODULE_PROJECT/local-data"
+slicer_env=(--env "DYLD_LIBRARY_PATH=$MARKUPS_MODULES${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}")
+if [[ "$(sw_vers -productVersion)" == 27.* && "${SLICER_APP:t}" == "3D Slicer 5.13.0 2026-10-22.app" ]]; then
+  # This Qt build crashes while creating native macOS menu icons, before start.py.
+  menu_dir="$runtime_dir/macos-menu-workaround"
+  menu_library="$menu_dir/qt-menu-universal.dylib"
+  menu_source="$MODULE_PROJECT/scripts/macos_window_menus.c"
+  mkdir -p "$menu_dir"
+  if [[ ! -f "$menu_library" || "$menu_source" -nt "$menu_library" ]]; then
+    build_dir="$(mktemp -d "$menu_dir/build.XXXXXX")"
+    trap 'rmdir "$build_dir" 2>/dev/null || true' EXIT
+    xcrun clang -arch arm64 -arch x86_64 -dynamiclib "$menu_source" -o "$build_dir/menu.dylib"
+    mv "$build_dir/menu.dylib" "$menu_library"
+    rmdir "$build_dir"
+  fi
+  slicer_env+=(--env "DYLD_INSERT_LIBRARIES=$menu_library")
+fi
+if [[ -n "${PNEUMO_DATA_ROOT:-}" ]]; then
+  slicer_env+=(--env "PNEUMO_DATA_ROOT=$PNEUMO_DATA_ROOT")
+fi
+exec open -n -a "$SLICER_APP" "${slicer_env[@]}" \
+  --stdout "$runtime_dir/slicer.log" --stderr "$runtime_dir/slicer.log" \
+  --args --disable-settings --ignore-slicerrc --no-splash \
   --additional-module-paths "$MARKUPS_MODULES" "$MODULE_PROJECT/PneumoconiosisAnnotator" \
-  --python-script "$MODULE_PROJECT/scripts/start.py" \
-  >> "$MODULE_PROJECT/local-data/slicer.log" 2>&1
+  --python-script "$MODULE_PROJECT/scripts/start.py"
