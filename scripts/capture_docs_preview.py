@@ -144,12 +144,12 @@ def capture():
     moved = widget.currentRecord["spatial_annotations"][-1]
     assert np.allclose(moved["points_ijk"][0][:2], [columns*.64, rows*.55], atol=4), moved
     widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-02"))
-    assert widget.features.stage.currentIndex == 0 and not widget.spatialState
-    widget.features.stage.setCurrentIndex(1)
+    assert widget.features.stage.value is None and not widget.spatialState
+    widget.features.stage.buttons["无尘肺"].click()
     widget.features.qualityChoices.buttons[1].click()
     assert widget.flushSave()
     widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-01"))
-    assert widget.features.stage.currentText == "未明确" and widget.features.defects["吸气不足"].isChecked()
+    assert widget.features.stage.value == "未明确" and widget.features.defects["吸气不足"].isChecked()
     assert list(widget.markups.nodes) == ids
     assert widget._zonesFromUI() == zones
     assert widget.rightLungDock.isVisible()

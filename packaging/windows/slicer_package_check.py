@@ -209,7 +209,7 @@ try:
     w.deleteMarkupButton.click()
     w.features.qualityChoices.buttons[2].click()
     w.features.defects["吸气不足"].click()
-    w.features.stage.setCurrentIndex(1)
+    w.features.stage.buttons["无尘肺"].click()
     for slider in w.gradeSliders.values():
         slider.set_value("0/0")
     w.ratingChanged()

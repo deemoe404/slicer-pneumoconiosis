@@ -187,7 +187,7 @@ def run():
               "quality radio choices, including clearing back to unread, autosave without changing the six ratings")
         saved = w.store.get(first_id, "reader-01")
         check("note" not in saved, "new records contain no text note field")
-        w.features.stage.setCurrentIndex(1)
+        w.features.stage.buttons["无尘肺"].click()
         first_zones = w._zonesFromUI()
         check(saved["zones"] == first_zones, "grade changes autosave immediately")
         check(w.completeButton.property("completionState") == "ready", "satisfied required fields turn the completion action green")
@@ -233,7 +233,7 @@ def run():
         w.selectCase(2)
         w.features.qualityChoices.buttons[4].click()
         w.features.defects["运动模糊"].click()
-        w.features.stage.setCurrentIndex(1)
+        w.features.stage.buttons["无尘肺"].click()
         for zone in ZONES:
             rate(w, zone, "0/0")
         w.gradeSliders["RU"].notScorableButton.click()

@@ -60,10 +60,14 @@ class CaseFeatures:
 
         self.diagnosisWidget = qt.QGroupBox("最终诊断结果")
         layout = qt.QVBoxLayout(self.diagnosisWidget)
-        self.stage = qt.QComboBox()
-        self.stage.addItems(["未记录", *DIAGNOSES])
-        self.stage.connect("currentIndexChanged(int)", self.changed)
-        layout.addWidget(self.stage)
+        options = [(None, "未记录"), *((stage, stage) for stage in DIAGNOSES)]
+        self.stage = RadioChoices(self.diagnosisWidget, options, self.changed)
+        choices = qt.QGridLayout()
+        for index, (value, label) in enumerate(options):
+            button = self.stage.buttons[value]
+            button.setAccessibleName("最终诊断结果 · " + label)
+            choices.addWidget(button, index // 3, index % 3)
+        layout.addLayout(choices)
         self.note = qt.QLineEdit()
         self.note.setPlaceholderText("诊断备注（选填）")
         self.note.connect("textEdited(QString)", self.changed)
@@ -142,7 +146,7 @@ class CaseFeatures:
                 "defects": [name for name, box in self.defects.items() if box.isChecked()]}
 
     def diagnosis(self):
-        return {"stage": self.stage.currentText if self.stage.currentIndex else None, "note": self.note.text}
+        return {"stage": self.stage.value, "note": self.note.text}
 
     def restore_reading(self, quality, diagnosis):
         self.qualityChoices.set_value(quality.get("grade"))
@@ -152,7 +156,7 @@ class CaseFeatures:
         missing = quality.get("grade") is not None and not quality.get("defects")
         self.reason.setPlaceholderText("缺陷未记录 · 可勾选上方标签" if missing else "质量缺陷说明（选择其他时必填）")
         self.reason.setText(quality.get("reason", ""))
-        self.stage.setCurrentIndex(self.stage.findText(diagnosis.get("stage") or "未记录"))
+        self.stage.set_value(diagnosis.get("stage"))
         self.note.setText(diagnosis.get("note", ""))
 
     def changed(self, *_):
