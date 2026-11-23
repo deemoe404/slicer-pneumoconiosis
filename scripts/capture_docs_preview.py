@@ -205,6 +205,17 @@ def capture():
     assert widget.completeCase() and widget.currentIndex == 1
     assert widget.store.get(cid, "reader-01")["status"] == "complete"
     print("Layout and workflow checks passed: " + str(fixture), flush=True)
+    assert widget.caseStatusLabel.text == "本张未完成"
+    widget.previousButton.click()
+    assert widget.caseStatusLabel.text == "本张已完成"
+    widget.headerWidget.grab().save(str(fixture / "case-complete.png"))
+    widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-02"))
+    assert widget.caseStatusLabel.text == "本张未完成"
+    widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-01"))
+    assert widget.caseStatusLabel.text == "本张已完成"
+    widget.features.stage.buttons["未明确"].click()
+    assert widget.caseStatusLabel.text == "本张未完成"
+    widget.headerWidget.grab().save(str(fixture / "case-draft.png"))
     widget.cleanup()
 
 

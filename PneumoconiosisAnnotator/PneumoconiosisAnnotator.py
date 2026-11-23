@@ -204,7 +204,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.progressLabel = qt.QLabel("请选择目录")
         self.progressLabel.setStyleSheet("color:#243b53; font-size:20px; font-weight:600;")
         self.progressLabel.setWordWrap(True)
-        header.insertWidget(0, self.progressLabel)
+        position_row = qt.QHBoxLayout()
+        position_row.addWidget(self.progressLabel, 1)
+        self.caseStatusLabel = qt.QLabel()
+        self.caseStatusLabel.setStyleSheet("""
+            QLabel {color:#874600; background:#fff0d8; border-radius:4px; padding:4px 8px; font-size:16px; font-weight:600;}
+            QLabel[text="本张已完成"] {color:#17603b; background:#dff3e7;}
+        """)
+        position_row.addWidget(self.caseStatusLabel)
+        header.insertLayout(0, position_row)
         self.completedLabel = qt.QLabel()
         progress_row.addWidget(project)
         progress_row.addWidget(self.completedLabel, 1)
@@ -982,6 +990,14 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
 
     def updateCompletionControls(self):
         active = self.currentRecord is not None and self.volume is not None
+        self.caseStatusLabel.setVisible(active)
+        if active:
+            complete = self.currentRecord["status"] == "complete" and not self.saveError
+            text = "本张已完成" if complete else "本张未完成"
+            if self.caseStatusLabel.text != text:
+                self.caseStatusLabel.setText(text)
+                self.caseStatusLabel.style().unpolish(self.caseStatusLabel)
+                self.caseStatusLabel.style().polish(self.caseStatusLabel)
         issues = {}
         partition = self.features.partition.state or self.features.partition_state
         zones = self._zonesFromUI()
