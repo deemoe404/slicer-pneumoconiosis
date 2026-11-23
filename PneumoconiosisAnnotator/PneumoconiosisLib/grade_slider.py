@@ -20,7 +20,7 @@ class GradeRuler(qt.QWidget):
         super().__init__(parent)
         self.slider = slider
         font = self.font
-        font.setPixelSize(10)
+        font.setPixelSize(15)
         self.setFont(font)
         self.setFixedHeight(48)
         self.bands, self.headings = [], []
@@ -34,7 +34,9 @@ class GradeRuler(qt.QWidget):
             self.headings.append(heading)
         self.labels = []
         for grade in GRADES:
-            label = qt.QLabel(grade, self)
+            label = qt.QLabel(grade.split("/")[1].replace("-", "−"), self)
+            label.setToolTip(grade)
+            label.setAccessibleName(grade)
             label.setFont(font)
             label.setAlignment(qt.Qt.AlignCenter)
             label.setStyleSheet("color:#394d65; background:#ffffff; border:1px solid #b9c4d1;")
@@ -102,19 +104,12 @@ class GradeSlider(qt.QWidget):
         self.valueLabel.setFixedSize(46, 24)
         self.valueLabel.setAlignment(qt.Qt.AlignCenter)
         layout.addWidget(self.valueLabel)
-        self.unreadButton = qt.QToolButton()
-        self.unreadButton.setText("清除")
-        self.unreadButton.setAutoRaise(True)
-        self.unreadButton.setToolTip(zone_name + "：清除评分，恢复未评。")
-        self.unreadButton.connect("clicked()", lambda: self.choose_state("unread"))
-        layout.addWidget(self.unreadButton)
         self.notScorableButton = qt.QToolButton()
         self.notScorableButton.setText("不可评")
         self.notScorableButton.setCheckable(True)
         self.notScorableButton.setAutoRaise(True)
         self.notScorableButton.setToolTip(zone_name + "：记为不可评价；如需说明，可录入语音备注。")
-        for button in (self.unreadButton, self.notScorableButton):
-            button.setStyleSheet("""
+        self.notScorableButton.setStyleSheet("""
                 QToolButton {color:#68788c; background:#f6f8fb; border:1px solid #ccd4de; border-radius:3px; padding:2px 4px;}
                 QToolButton:hover {background:#edf2f7; color:#334155;}
                 QToolButton:checked {background:#e8edf4; color:#3e536e;}
@@ -172,7 +167,6 @@ class GradeSlider(qt.QWidget):
 
     def refresh(self):
         self.show_value(self._value)
-        self.unreadButton.setEnabled(self._value != "unread")
         self.notScorableButton.setChecked(self._value == "not_scorable")
 
     def show_value(self, value):

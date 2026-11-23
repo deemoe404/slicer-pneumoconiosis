@@ -77,7 +77,7 @@ def run():
         check(w.features.qualityChoices.value is None and len(w.features.qualityChoices.buttons) == 5,
               "quality exposes all four grades and unread as radio choices")
         events(.2)
-        check([label.text for label in w.gradeRuler.labels] == list(GRADES)
+        check([label.text for label in w.gradeRuler.labels] == ["−", "0", "1", "0", "1", "2", "1", "2", "3", "2", "3", "+"]
               and all(a.geometry.right() < b.geometry.left() for a, b in zip(w.gradeRuler.labels, w.gradeRuler.labels[1:])),
               "the shared ruler displays all twelve small-grade labels without overlap")
         viewport = slicer.app.layoutManager().viewport()
@@ -160,7 +160,7 @@ def run():
             check(control.slider.value == step and control.value == GRADES[step]
                   and w.store.get(w.cases[0]["case_id"], "reader-01")["zones"]["RU"]["grade"] == GRADES[step],
                   f"clicking the track jumps directly to grade {GRADES[step]} and saves it")
-        control.unreadButton.click()
+        control.notScorableButton.click()
         mouse(control.slider, qt.QEvent.MouseButtonPress, 0)
         mouse(control.slider, qt.QEvent.MouseMove, 11)
         check(control.value == "0/-" and control.valueLabel.text == "3/+", "dragging previews the exact grade without writing intermediate ratings")
@@ -199,11 +199,11 @@ def run():
         for i, zone in enumerate(ZONES):
             rate(w, zone, GRADES[i + 6])
         second_zones = w._zonesFromUI()
-        w.gradeSliders["LL"].unreadButton.click()
-        check(w._zonesFromUI()["LL"]["state"] == "unread"
+        w.gradeSliders["LL"].notScorableButton.click()
+        check(w._zonesFromUI()["LL"]["state"] == "not_scorable"
               and all(w._zonesFromUI()[zone] == second_zones[zone] for zone in ZONES if zone != "LL")
-              and w.store.get(w.cases[1]["case_id"], "reader-01")["zones"]["LL"]["state"] == "unread",
-              "a zone can be cleared back to unread and autosaved without clearing another zone")
+              and w.store.get(w.cases[1]["case_id"], "reader-01")["zones"]["LL"]["state"] == "not_scorable",
+              "a zone can be marked non-scorable without changing another zone")
         rate(w, "LL", GRADES[-1])
         check(w.flushSave(), "all twelve small grades accepted in actual Slicer UI")
         check(w.selectCase(0) and w._zonesFromUI() == first_zones, "switch back restores exact six-zone ratings")

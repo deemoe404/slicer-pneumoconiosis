@@ -152,7 +152,7 @@ try:
     REPORT["references"] = check_reference_view(w, OUT / "reference-check", check, events)
     from PneumoconiosisLib.core import GRADES
     check([label.text for label in w.gradeRuler.headings] == ["0", "1", "2", "3"]
-          and [label.text for label in w.gradeRuler.labels] == list(GRADES),
+          and [label.text for label in w.gradeRuler.labels] == ["−", "0", "1", "0", "1", "2", "1", "2", "3", "2", "3", "+"],
           "installed rating ruler groups all twelve grades into four major levels")
     slider = w.gradeSliders["RU"].slider
     for step in (8, 2, 11, 0):
