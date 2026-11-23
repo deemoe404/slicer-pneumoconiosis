@@ -181,28 +181,33 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.caseCombo.setAccessibleName("选择病例")
         self.caseCombo.connect("currentIndexChanged(int)", self.selectCase)
         case_row.addWidget(self.caseCombo, 1)
-        self.previousButton = qt.QPushButton("←")
-        self.nextButton = qt.QPushButton("→")
-        for button, label in ((self.previousButton, "上一例"), (self.nextButton, "下一例")):
-            button.setFixedWidth(34)
-            button.setMinimumHeight(28)
-            button.setToolTip(label)
+        header.addLayout(case_row)
+        navigation = qt.QHBoxLayout()
+        self.previousButton = qt.QPushButton("← 上一张胸片")
+        self.nextButton = qt.QPushButton("下一张胸片 →")
+        for button, label in ((self.previousButton, "上一张胸片"), (self.nextButton, "下一张胸片")):
+            button.setMinimumHeight(42)
+            button.setStyleSheet("font-size:16px; font-weight:600;")
+            button.setToolTip("保存当前进度，查看" + label)
             button.setAccessibleName(label)
-            case_row.addWidget(button)
+            navigation.addWidget(button, 1)
         self.previousButton.connect("clicked()", lambda: self.selectCase(self.currentIndex - 1))
         self.nextButton.connect("clicked()", lambda: self.selectCase(self.currentIndex + 1))
         self.completeButton = qt.QPushButton("完成并下一例")
         self.completeButton.setMinimumHeight(48)
         self.completeButton.setStyleSheet("font-weight:600;")
         self.completeButton.connect("clicked()", self.completeCase)
-        header.addLayout(case_row)
+        header.addLayout(navigation)
 
         progress_row = qt.QHBoxLayout()
         progress_row.setSpacing(4)
         self.progressLabel = qt.QLabel("请选择目录")
-        self.progressLabel.setStyleSheet("color:#7d8899; font-size:11px;")
+        self.progressLabel.setStyleSheet("color:#243b53; font-size:20px; font-weight:600;")
+        self.progressLabel.setWordWrap(True)
+        header.insertWidget(0, self.progressLabel)
+        self.completedLabel = qt.QLabel()
         progress_row.addWidget(project)
-        progress_row.addWidget(self.progressLabel, 1)
+        progress_row.addWidget(self.completedLabel, 1)
         progress_row.addWidget(qt.QLabel("读者"))
         self.readerCombo = qt.QComboBox()
         for number, reader in enumerate(READER_IDS, 1):
@@ -1050,11 +1055,13 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.features.update_controls()
         if not active:
             self.caseCombo.setEnabled(self.store is not None)
+            self.completedLabel.clear()
             self.progressLabel.setText("请选择胸片" if self.sourceDirectory is None else f"共 {len(self.cases)} 张")
             return
         statuses = self.store.completion([c["case_id"] for c in self.cases], self.currentReader)
         count = sum(value == "complete" for value in statuses.values())
-        self.progressLabel.setText(f"{self.currentIndex + 1}/{len(self.cases)} · 完成 {count}")
+        self.progressLabel.setText(f"第 {self.currentIndex + 1} 张  /  共 {len(self.cases)} 张胸片")
+        self.completedLabel.setText(f"已完成 {count} 张")
         self.updating = True
         for i, case in enumerate(self.cases):
             status = "已完成" if statuses.get(case["case_id"]) == "complete" else "未完成"

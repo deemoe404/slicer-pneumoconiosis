@@ -153,6 +153,11 @@ def capture():
     assert widget.features.stage.value == "未明确" and widget.features.defects["吸气不足"].isChecked()
     assert list(widget.markups.nodes) == ids
     assert widget._zonesFromUI() == zones
+    assert not widget.previousButton.isEnabled() and widget.nextButton.isEnabled()
+    widget.nextButton.click()
+    assert widget.progressLabel.text == "第 2 张  /  共 2 张胸片" and not widget.nextButton.isEnabled()
+    widget.previousButton.click()
+    assert widget.progressLabel.text == "第 1 张  /  共 2 张胸片" and widget._zonesFromUI() == zones
     assert widget.rightLungDock.isVisible()
     assert widget.lungPanels["L"].mapToGlobal(qt.QPoint(0, 0)).x() < view.mapToGlobal(qt.QPoint(0, 0)).x()
     assert view.mapToGlobal(qt.QPoint(view.width - 1, 0)).x() < widget.lungPanels["R"].mapToGlobal(qt.QPoint(0, 0)).x()
