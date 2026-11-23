@@ -471,15 +471,12 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             logging.exception("Cannot open annotation project")
             self.showError("项目未打开：" + str(exc))
 
-    def clearProject(self, clearReferences=False):
+    def clearProject(self):
         """Detach only after prepareLeave succeeds, keeping every project on disk."""
         self.saveTimer.stop()
         self.features.close()
         self.features.clear()
         self.markups.clear()
-        if clearReferences:
-            self.references.clear()
-            self.references.restored = False
         remove_volume(self.volume)
         self.volume = None
         if self.store:
@@ -548,7 +545,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             raise
         if same_project:
             self.projectLock = None  # Reuse this window's lock through the transition.
-        self.clearProject(clearReferences=self.sourceDirectory != source)
+        self.clearProject()
         self.projectLock = project_lock
         self.sourceDirectory = source
         self.store, self.cases = new_store, cases
