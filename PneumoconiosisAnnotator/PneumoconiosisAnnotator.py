@@ -407,6 +407,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
     def showWelcome(self):
         if self.welcome is None:
             dialog = qt.QDialog(slicer.util.mainWindow())
+            dialog.setObjectName("PneumoWelcomeDialog")
             dialog.setWindowTitle("欢迎使用尘肺胸片标注")
             dialog.setWindowModality(qt.Qt.WindowModal)
             dialog.setMinimumWidth(440)

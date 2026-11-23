@@ -27,7 +27,7 @@ unexpected_dialogs = []
 def dismiss_unexpected_dialogs():
     dialog = qt.QApplication.activeModalWidget()
     if dialog is not None and dialog.objectName not in (
-            "PneumoCaseDirectoryDialog", "PneumoReferenceDirectoryDialog", "PneumoNewProjectDialog",
+            "PneumoWelcomeDialog", "PneumoCaseDirectoryDialog", "PneumoReferenceDirectoryDialog", "PneumoNewProjectDialog",
             "PneumoOpenProjectDialog", "PneumoLabelmeDirectoryDialog", "PneumoBusyOverlay"):
         unexpected_dialogs.append(str(dialog.windowTitle))
         dialog.close()
