@@ -20,7 +20,7 @@ from PneumoconiosisLib.core import (
     AnnotationStore, GRADES, ZONES, ZONE_NAMES, completion_issues, file_sha256, shape_issue, scan_cases,
     validate_complete, validate_reader, validate_spatial,
 )
-from PneumoconiosisLib.markups import ImageMarkups
+from PneumoconiosisLib.markups import ImageMarkups, POINT_COLORS
 from PneumoconiosisLib.features import CaseFeatures
 from PneumoconiosisLib.core import OPACITY_TYPES, validate_quality
 from PneumoconiosisLib.partition import validate_partition
@@ -250,11 +250,11 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             ruler = GradeRuler(self.gradeSliders[side + "U"].slider, panel)
             self.lungRulers[side] = ruler
             column.insertWidget(0, ruler)
-        self.ratingsWidget = self.lungPanels["L"]
-        self.gradeRuler = self.lungRulers["L"]
+        self.ratingsWidget = self.lungPanels["R"]
+        self.gradeRuler = self.lungRulers["R"]
         self.layout.addWidget(self.ratingsWidget)
         window = slicer.util.mainWindow()
-        self.rightLungDock = qt.QDockWidget("患者右肺", window)
+        self.rightLungDock = qt.QDockWidget("患者左肺", window)
         self.rightLungDock.setObjectName("PneumoconiosisRightLungDock")
         self.rightLungDock.setFeatures(qt.QDockWidget.NoDockWidgetFeatures)
         self.rightLungDock.setAllowedAreas(qt.Qt.RightDockWidgetArea)
@@ -268,7 +268,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         form = qt.QWidget()
         formLayout = qt.QVBoxLayout(form)
         formLayout.setContentsMargins(0, 0, 0, 0)
-        for group in (self.lungPanels["R"], self.features.qualityWidget,
+        for group in (self.lungPanels["L"], self.features.qualityWidget,
                       self.features.diagnosisWidget, self.features.audioWidget):
             formLayout.addWidget(group)
         formLayout.addStretch(1)
@@ -290,19 +290,23 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         spatial = qt.QGroupBox("小阴影标注")
         self.spatialGroup = spatial
         spatial_layout = qt.QVBoxLayout(spatial)
-        tools = qt.QHBoxLayout()
+        tools = qt.QGridLayout()
+        for column in range(3):
+            tools.setColumnStretch(column, 1)
         self.pointButtons = {}
-        for label in OPACITY_TYPES:
+        for index, label in enumerate(OPACITY_TYPES):
             button = qt.QToolButton()
+            if label in POINT_COLORS:
+                button.setStyleSheet(f"QToolButton {{border-bottom:3px solid {POINT_COLORS[label]};}} QToolButton:checked {{background:#658099;}}")
             button.setText(label)
             button.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
             button.setCheckable(True)
             button.connect("clicked()", lambda label=label: self.markups.start_points(label))
-            tools.addWidget(button)
+            tools.addWidget(button, index // 3, index % 3)
             self.pointButtons[label] = button
         self.finishMarkupButton = qt.QPushButton("结束绘制")
         self.finishMarkupButton.connect("clicked()", self.finishOrContinueMarkup)
-        tools.addWidget(self.finishMarkupButton)
+        tools.addWidget(self.finishMarkupButton, 0, 3, 2, 1)
         spatial_layout.addLayout(tools)
         self.markupList = qt.QListWidget()
         self.markupList.setAccessibleName("小阴影标注列表")
@@ -326,7 +330,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.deleteMarkupButton.connect("clicked()", self.deleteMarkup)
         selection.addWidget(self.deleteMarkupButton)
         spatial_layout.addLayout(selection)
-        self.spatialHint = qt.QLabel("选择类型后在胸片上点选小阴影，Esc 结束；结束后可拖动点。")
+        self.spatialHint = qt.QLabel("p/q/r 单击落点，s/t/u 按住左键描画区域。Esc 结束。")
         self.spatialHint.setWordWrap(True)
         self.spatialHint.setStyleSheet("color:#7d8899; font-size:11px;")
         spatial_layout.addWidget(self.spatialHint)
@@ -765,9 +769,9 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self.finishMarkupButton.setEnabled(active and (placing or (selected is not None and
                 (selected.GetAttribute("PneumoconiosisKind") == "polygon" or (not point and selected.GetNumberOfDefinedControlPoints() < 2)))))
             if placing:
-                self.spatialHint.setText("单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
+                self.spatialHint.setText("按住左键沿边界描画，松开闭合区域，Esc 结束。" if self.markups.point_type in ("s", "t", "u") else "单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
             else:
-                self.spatialHint.setText("选择类型后在胸片上点选小阴影，Esc 结束；结束后可拖动点。")
+                self.spatialHint.setText("p/q/r 单击落点，s/t/u 按住左键描画区域。Esc 结束。")
         finally:
             self.spatialUpdating = False
         if hasattr(self, "viewerToolbar"):

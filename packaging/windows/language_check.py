@@ -40,6 +40,8 @@ def check_language(w, output, check, events):
           and slicer.util.selectedModule() == "PneumoconiosisAnnotator" and w.currentRecord is not None
           and w.sourceDirectory == dropped.resolve() and w.store.directory == dropped.resolve() / "阅片标注",
           "dropping a chest folder opens its default project")
+    from segmentation_check import wait_for_partition
+    wait_for_partition(w, events)
     check(w.openDirectory(dropped, original_project, create=False), "the matching project reopens after a folder drop")
     check(not window.menuBar().isVisible(), "the doctor interface hides the general-purpose Slicer menus")
 

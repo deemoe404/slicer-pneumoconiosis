@@ -5,6 +5,14 @@ import qt
 import slicer
 
 
+def wait_for_partition(w, events):
+    deadline = time.monotonic() + 90
+    while w.features.partition.state is None and time.monotonic() < deadline:
+        events(.05)
+    if w.features.partition.state is None or w.features.segmenting:
+        raise AssertionError("automatic segmentation did not finish: " + w.saveLabel.text)
+
+
 def check_segmentation(w, output, check, events):
     from PneumoconiosisLib import features
 
@@ -77,7 +85,9 @@ def check_segmentation(w, output, check, events):
         check(dialog.grab().save(str(output / "segmentation-overlay.png")), "segmentation progress overlay captured")
 
     # Kill a real process while the UI is locked, then exercise its finished signal.
-    f.autoButton.click()
+    deadline = time.monotonic() + 10
+    while not f.segmenting and time.monotonic() < deadline:
+        events(.01)
     exercise_lock()
     f.model_worker.process.kill()
     wait()

@@ -12,6 +12,9 @@ from .core import shape_issue
 from .geometry import circle_geometry, measure, measurement_text
 
 
+POINT_COLORS = {"p": "#46cfff", "q": "#ffc04a", "r": "#e279ff"}
+
+
 class ImageMarkups(qt.QWidget):
     def __init__(self, changed, selection_changed):
         super().__init__()
@@ -25,6 +28,7 @@ class ImageMarkups(qt.QWidget):
         self.updating = False
         self.last_snapshot = []
         self.point_type = None
+        self.stroke = None
         self.labels = {}
         self.image = {}
         self.view = slicer.app.layoutManager().sliceWidget("Red").sliceView()
@@ -142,6 +146,14 @@ class ImageMarkups(qt.QWidget):
             self.labels[identifier].hide()
         for record in records:
             identifier, points = record["id"], record["points_ijk"]
+            if record["kind"] == "opacity_point":
+                display = self.nodes[identifier].GetDisplayNode()
+                color = qt.QColor(POINT_COLORS.get(record["label"], "#ffcf65"))
+                rgb = (color.redF(), color.greenF(), color.blueF())
+                display.SetSelectedColor(*rgb)
+                display.SetColor(*rgb)
+                display.SetActiveColor(*rgb)
+                display.SetGlyphScale(0.7 if record["label"] in POINT_COLORS else 1.5)
             valid = not shape_issue(record["kind"], points)
             size = measurement_text(measure(record["kind"], points, self.image)) if valid else "草稿"
             self.labels[identifier].setText(record["label"] + (" · " + size if size else ""))
@@ -188,6 +200,9 @@ class ImageMarkups(qt.QWidget):
         inverse.Invert()
         ratio = self.view.devicePixelRatioF()
         for record in self.capture():
+            if record["kind"] == "opacity_point" and record["label"] in POINT_COLORS:
+                self.labels[record["id"]].hide()
+                continue
             points = record["points_ijk"]
             anchor = [max(p[0] for p in points), min(p[1] for p in points), 0, 1]
             if record["kind"] == "circle" and not shape_issue("circle", points):
@@ -207,18 +222,55 @@ class ImageMarkups(qt.QWidget):
         self.selection_changed()
 
     def eventFilter(self, obj, event):
-        if obj == self.view and self.point_type and event.type() in (qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonRelease):
-            if event.button() == qt.Qt.LeftButton and event.modifiers() == qt.Qt.NoModifier:
-                if event.type() == qt.QEvent.MouseButtonPress:
-                    ratio = self.view.devicePixelRatioF()
-                    xy = [event.x() * ratio, (self.view.height - 1 - event.y()) * ratio, 0, 1]
-                    world = self.slice.GetXYToRAS().MultiplyPoint(xy)
-                    matrix = vtk.vtkMatrix4x4()
-                    self.volume.GetRASToIJKMatrix(matrix)
-                    i, j, k, _ = matrix.MultiplyPoint(world)
-                    if abs(k) <= 0.001 and -0.5 <= i <= self.image["columns"] - 0.5 and -0.5 <= j <= self.image["rows"] - 0.5:
+        mouse = event.type()
+        if obj == self.view and self.point_type and mouse in (
+                qt.QEvent.MouseButtonPress, qt.QEvent.MouseMove, qt.QEvent.MouseButtonRelease):
+            drag = self.stroke is not None
+            if drag or (mouse != qt.QEvent.MouseMove and event.button() == qt.Qt.LeftButton
+                        and event.modifiers() == qt.Qt.NoModifier):
+                ratio = self.view.devicePixelRatioF()
+                xy = [event.x() * ratio, (self.view.height - 1 - event.y()) * ratio, 0, 1]
+                world = self.slice.GetXYToRAS().MultiplyPoint(xy)
+                matrix = vtk.vtkMatrix4x4()
+                self.volume.GetRASToIJKMatrix(matrix)
+                i, j, k, _ = matrix.MultiplyPoint(world)
+                inside = (abs(k) <= .001 and -.5 <= i <= self.image["columns"] - .5
+                          and -.5 <= j <= self.image["rows"] - .5)
+                if mouse == qt.QEvent.MouseButtonPress and inside:
+                    if self.point_type in POINT_COLORS:
                         node = self._create_node(uuid.uuid4().hex, "opacity_point", self.point_type)
                         node.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
+                    else:
+                        self.stroke = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode")
+                        self.stroke.SetCurveTypeToLinear()
+                        self.stroke.CreateDefaultDisplayNodes()
+                        display = self.stroke.GetDisplayNode()
+                        display.AddViewNodeID(self.slice.GetID())
+                        display.SetPointLabelsVisibility(False)
+                        display.SetPropertiesLabelVisibility(False)
+                        display.SetGlyphScale(.4)
+                        self.stroke_pixels = []
+                if self.stroke is not None:
+                    pos = np.array([event.x(), event.y()])
+                    if inside and (not self.stroke_pixels or np.linalg.norm(pos - self.stroke_pixels[-1]) >= 4):
+                        if not self.stroke_pixels or np.linalg.norm(pos - self.stroke_pixels[0]) >= 4:
+                            self.stroke_pixels.append(pos)
+                            self.stroke.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
+                    if mouse == qt.QEvent.MouseButtonRelease:
+                        if len(self.stroke_pixels) >= 3:
+                            node = self._create_node(uuid.uuid4().hex, "polygon", self.point_type)
+                            state = node.StartModify()
+                            self.updating = True
+                            try:
+                                for index in range(self.stroke.GetNumberOfControlPoints()):
+                                    xyz = [0.] * 3
+                                    self.stroke.GetNthControlPointPositionWorld(index, xyz)
+                                    node.AddControlPointWorld(vtk.vtkVector3d(*xyz))
+                            finally:
+                                node.EndModify(state)
+                                self.updating = False
+                            self._node_changed(node, None)
+                        self._discard_stroke()
                 return True
         if obj == self.view and event.type() == qt.QEvent.Resize:
             self._position_labels()
@@ -302,7 +354,13 @@ class ImageMarkups(qt.QWidget):
         self.placing_id = self.selected_id
         self.selection_changed()
 
+    def _discard_stroke(self):
+        if self.stroke is not None:
+            slicer.mrmlScene.RemoveNode(self.stroke)
+            self.stroke = None
+
     def finish(self):
+        self._discard_stroke()
         if self.point_type:
             self.point_type = None
             self.escape.setEnabled(False)

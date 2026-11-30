@@ -12,11 +12,17 @@ class RadioChoices:
             self.group.addButton(button)
             button.connect("toggled(bool)", lambda checked: changed() if checked else None)
             self.buttons[value] = button
-        self.set_value(options[0][0])
+        self.set_value(None)
 
     @property
     def value(self):
-        return next(value for value, button in self.buttons.items() if button.isChecked())
+        return next((value for value, button in self.buttons.items() if button.isChecked()), None)
 
     def set_value(self, value):
-        self.buttons[value].setChecked(True)
+        if value in self.buttons:
+            self.buttons[value].setChecked(True)
+        else:
+            self.group.setExclusive(False)
+            for button in self.buttons.values():
+                button.setChecked(False)
+            self.group.setExclusive(True)

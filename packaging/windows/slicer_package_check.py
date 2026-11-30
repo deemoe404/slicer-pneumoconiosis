@@ -139,6 +139,7 @@ try:
               and expected_slicer["source_revision"].startswith(revision),
               "installed GUI uses the pinned official Slicer build")
     window = slicer.util.mainWindow()
+    check_segmentation(w, OUT / "segmentation-check", check, events)
     window.resize(1400, 950)
     events(.3)
     w.fitImage()
@@ -207,7 +208,6 @@ try:
     for slider in w.gradeSliders.values():
         slider.set_value("0/0")
     w.ratingChanged()
-    check_segmentation(w, OUT / "segmentation-check", check, events)
     if w.features.jobs or w.features.partition.state is None:
         REPORT["model_error"] = {"message": str(w.saveLabel.text), "button_enabled": w.features.autoButton.isEnabled(),
                                  "jobs": list(w.features.jobs), "case": w.currentRecord["case_id"]}

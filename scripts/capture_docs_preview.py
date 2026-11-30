@@ -71,10 +71,8 @@ def capture():
         raise RuntimeError("Synthetic documentation fixture could not be opened")
 
     from PneumoconiosisLib.core import ZONES
-    if not widget.features.segment():
-        raise RuntimeError("Demo lung segmentation could not start")
     deadline = time.monotonic() + 60
-    while widget.features.jobs and time.monotonic() < deadline:
+    while widget.features.partition.state is None and time.monotonic() < deadline:
         events(.1)
     if widget.features.jobs or widget.features.partition.state is None:
         raise RuntimeError("Demo lung segmentation failed or timed out: " + widget.saveLabel.text)
@@ -83,7 +81,7 @@ def capture():
              for zone, grade in zip(ZONES, ("0/0", "1/1", "2/2", "0/1", "1/2", "2/3"))}
     widget.currentRecord = widget.store.save(
         widget.cases[0]["case_id"], widget.currentReader, zones,
-        diagnosis={"stage": "未明确"}, quality={"grade": 2, "defects": ["吸气不足"]}, partition=partition)
+        diagnosis={"stage": "壹期"}, quality={"grade": 2, "defects": ["吸气不足"]}, partition=partition)
     widget._populate()
     widget._restoreSpatial()
     widget.features.restore()
@@ -150,7 +148,7 @@ def capture():
     widget.features.qualityChoices.buttons[1].click()
     assert widget.flushSave()
     widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-01"))
-    assert widget.features.stage.value == "未明确" and widget.features.defects["吸气不足"].isChecked()
+    assert widget.features.stage.value == "壹期" and widget.features.defects["吸气不足"].isChecked()
     assert list(widget.markups.nodes) == ids
     assert widget._zonesFromUI() == zones
     assert not widget.previousButton.isEnabled() and widget.nextButton.isEnabled()
@@ -213,7 +211,7 @@ def capture():
     assert widget.caseStatusLabel.text == "本张未完成"
     widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-01"))
     assert widget.caseStatusLabel.text == "本张已完成"
-    widget.features.stage.buttons["未明确"].click()
+    widget.features.stage.buttons["壹期"].click()
     assert widget.caseStatusLabel.text == "本张未完成"
     widget.headerWidget.grab().save(str(fixture / "case-draft.png"))
     widget.cleanup()

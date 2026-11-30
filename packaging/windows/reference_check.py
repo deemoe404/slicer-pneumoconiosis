@@ -135,6 +135,8 @@ def check_reference_view(w, output, check, events):
     another.SOPInstanceUID = another.file_meta.MediaStorageSOPInstanceUID = generate_uid()
     another.save_as(cases / "case-b.dcm", enforce_file_format=True)
     check(w.openDirectory(cases, output / "two-case-project") and len(w.cases) == 2 and w.selectCase(1), "two isolated synthetic cases can be selected during comparison")
+    from segmentation_check import wait_for_partition
+    wait_for_partition(w, events)
     check(ref.volume.GetID() == volume_id and right.mrmlSliceCompositeNode().GetBackgroundVolumeID() == volume_id,
           "loading and switching DICOM cases does not replace the displayed standard")
 

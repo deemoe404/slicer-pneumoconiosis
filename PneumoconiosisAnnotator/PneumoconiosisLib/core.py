@@ -24,7 +24,11 @@ GRADE_CODES = {grade: "P" + grade.replace("/", "_").replace("-", "minus").replac
 STANDARD = "GBZ 70-2015 + amendment 1"
 QUALITY_GRADES = {1: "优片", 2: "良片", 3: "差片", 4: "废片"}
 DIAGNOSES = ("无尘肺", "壹期", "贰期", "叁期", "未明确")
-QUALITY_DEFECTS = ("无明显缺陷", "曝光不足", "曝光过度", "运动模糊", "体位不正", "吸气不足", "覆盖不全", "伪影", "其他")
+GENERAL_DEFECTS = ("无明显缺陷", "曝光不足", "曝光过度", "运动模糊", "体位不正", "吸气不足", "覆盖不全", "伪影", "其他")
+GRADE_34_DEFECTS = ("组织均衡", "照片偏黑", "照片偏白", "灰雾度偏高", "吸气不足",
+                    "肩胛骨未拉出", "噪声", "异物", "电压小于100 kV")
+QUALITY_DEFECTS = tuple(dict.fromkeys((*GENERAL_DEFECTS, *GRADE_34_DEFECTS)))
+
 OPACITY_TYPES = tuple("pqrstu")
 COORDINATES = {"system": "image_ijk", "units": "pixel", "index_base": 0,
                "axes": ["column", "row", "slice"], "origin": "center of top-left stored pixel",
