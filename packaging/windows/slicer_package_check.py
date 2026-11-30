@@ -140,6 +140,8 @@ try:
               "installed GUI uses the pinned official Slicer build")
     window = slicer.util.mainWindow()
     check_segmentation(w, OUT / "segmentation-check", check, events)
+    program = w.features.model_worker.process.program()
+    check(Path(program).resolve() == python_executable(ROOT).resolve(), "QProcess uses the installed portable Python")
     window.resize(1400, 950)
     events(.3)
     w.fitImage()
@@ -212,8 +214,6 @@ try:
         REPORT["model_error"] = {"message": str(w.saveLabel.text), "button_enabled": w.features.autoButton.isEnabled(),
                                  "jobs": list(w.features.jobs), "case": w.currentRecord["case_id"]}
     check(not w.features.jobs and w.features.partition.state is not None, "GUI runs the real lung model through QProcess")
-    program = w.features.model_worker.process.program()
-    check(Path(program).resolve() == python_executable(ROOT).resolve(), "QProcess uses the installed portable Python")
     check(w.features.partition.state["state"] == "pending_review", "machine partition awaits confirmation")
     check(w.features.partition.overlay.GetSegmentation().GetNumberOfSegments() == 6, "six native overlay segments are present")
     reference_view = slicer.app.layoutManager().sliceWidget("PneumoReference")

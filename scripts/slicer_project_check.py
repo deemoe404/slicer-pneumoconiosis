@@ -44,6 +44,14 @@ def events(seconds=.15):
         time.sleep(.01)
 
 
+def wait_for_loaded_case(w):
+    deadline = time.monotonic() + 90
+    while w.features.partition.state is None and time.monotonic() < deadline:
+        events(.05)
+    check(w.features.partition.state is not None and not w.features.segmenting,
+          "automatic lung segmentation has finished before testing reader input")
+
+
 def picker(action, name, directory=None):
     if sys.platform == "darwin":
         sys.path.insert(0, str(ROOT / "scripts"))
@@ -164,8 +172,10 @@ def run():
         check(not w.welcome.isVisible() and w.store.directory == project.resolve() and len(w.cases) == 2,
               "one folder picker creates or opens the in-folder project")
         check(w.currentIndex == (0 if PHASE == "create" else 1), "first image opens initially and last active image restores")
+        wait_for_loaded_case(w)
         if PHASE == "create":
             check(w.selectCase(1), "switch to another image before saving")
+            wait_for_loaded_case(w)
         check(str(source) in w.projectInfo.toolTip and str(project) in w.projectInfo.toolTip and w.saveLabel.isVisible(),
               "current source, project and save state stay visible")
         REPORT["case_id"] = w.currentRecord["case_id"]
