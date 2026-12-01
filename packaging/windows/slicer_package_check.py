@@ -161,6 +161,12 @@ try:
         saved = w.store.get(w.currentRecord["case_id"], w.currentReader)
         check(slider.value == step and saved["zones"]["RU"]["grade"] == GRADES[step],
               "installed slider clicks jump to and save " + GRADES[step])
+    flag = w.gradeSliders["RU"].largeOpacityCheck
+    for selected in (True, False, True):
+        flag.click()
+        zone = w.store.get(w.currentRecord["case_id"], w.currentReader)["zones"]["RU"]
+        check(flag.isChecked() == selected and zone.get("large_opacity", False) == selected
+              and zone["grade"] == GRADES[0], "toggling large opacity preserves the installed slider grade")
     # The compiled extension must be usable in the relocated, offline installation.
     w.markups.start("circle")
     circle = w.markups.nodes[w.markups.selected_id]
@@ -235,6 +241,12 @@ try:
     record = json.loads(report_path.read_text(encoding="utf-8"))["records"][0]
     check(record["partition"]["state"] == "confirmed" and all(z["grade"] == "0/0" for z in record["zones"].values()),
           "GUI export contains the explicit fixture scores and confirmed partition")
+    import csv
+    with paths[0].open(encoding="utf-8-sig", newline="") as stream:
+        score = next(row for row in csv.DictReader(stream) if row["zone"] == "RU")
+    check(record["zones"]["RU"] == {"state": "scored", "grade": "0/0", "large_opacity": True}
+          and score["large_opacity"] == "1" and score["profusion_code"] == "P0_0",
+          "installed GUI exports the new grade and independent large opacity flag to CSV and JSON")
     view = slicer.app.layoutManager().sliceWidget("Red").sliceView()
     REPORT.update(capture_rendered_view(view, OUT / "installed-view.png"))
     check(True, "installed Slicer renders a nonblank radiograph with a Qt-owned OpenGL 3.2+ context")
