@@ -83,6 +83,21 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(saved["audio"], [])
         self.assertNotIn("note", saved)
 
+    def test_large_opacity_is_a_distinct_exportable_reading(self):
+        zones = empty_zones()
+        zones["LU"] = {"state": "large_opacity", "grade": None}
+        self.store.save("CXR-0", "a", zones)
+        folder = self.store.export(self.directory / "exports", ["CXR-0"]) / "a"
+        record = json.loads((folder / "a.json").read_text())["records"][0]
+        self.assertEqual((record["schema_version"], record["reading_state"], record["zones"]), (8, "draft", zones))
+        with (folder / "a.csv").open(encoding="utf-8-sig") as stream:
+            row = next(row for row in csv.DictReader(stream) if row["zone"] == "LU")
+        self.assertEqual((row["state"], row["profusion_code"]), ("large_opacity", ""))
+        zones.update({z: {"state": "not_scorable", "grade": None} for z in ZONES if z != "LU"})
+        validate_complete(zones)
+        self.store.save("CXR-0", "a", zones, "complete", quality={"grade": 1}, diagnosis={"stage": "未明确"})
+        self.assertEqual(self.store.get("CXR-0", "a")["zones"], zones)
+
     def test_readers_and_cases_remain_independent(self):
         zones = empty_zones()
         zones["LU"] = {"state": "scored", "grade": "2/3"}

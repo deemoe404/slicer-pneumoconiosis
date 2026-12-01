@@ -1,6 +1,6 @@
 # 数据格式规范
 
-本规范对应 JSON 导出版本 **6**。操作方法见 [使用手册](usage.md)，实现入口是 [core.py](../PneumoconiosisAnnotator/PneumoconiosisLib/core.py)。
+本规范对应 JSON 导出封装版本 **7**。操作方法见 [使用手册](usage.md)，实现入口是 [core.py](../PneumoconiosisAnnotator/PneumoconiosisLib/core.py)。
 
 ## 记录单位与版本
 
@@ -14,7 +14,7 @@
 
 根目录名为 `YYYYMMDD-HHMMSS-ffffff`，不含产品前缀或读者编号，内部按 `reader-01` 等读者编号分子目录。目录时间使用导出机器本地时间；JSON 的导出、保存及确认时间使用带时区的 ISO 8601 UTC 字符串，各读者的 `exported_at` 相同。
 
-只纳入在当前病例列表的当前记录或修改历史中有实际阅片内容的读者：六区任一区已评分 / 不可评价，诊断、质量等级、缺陷标签或说明非空，有分类点、圆形 / 多边形标注、录音，或分区状态为 `edited` / `confirmed`。显示参数和空草稿不作为参与依据，只有 `pending_review` 的机器分区也不算。历史中的真实标注即使已从当前记录移除，仍保留该读者用于追溯。仅在当前病例列表之外有标注的读者不纳入；无人参与时导出报错，不发布空目录。
+只纳入在当前病例列表的当前记录或修改历史中有实际阅片内容的读者：六区任一区已有评分、大阴影或旧版不可评价记录，诊断、质量等级、缺陷标签或说明非空，有分类点、圆形 / 多边形标注、录音，或分区状态为 `edited` / `confirmed`。显示参数和空草稿不作为参与依据，只有 `pending_review` 的机器分区也不算。历史中的真实标注即使已从当前记录移除，仍保留该读者用于追溯。仅在当前病例列表之外有标注的读者不纳入；无人参与时导出报错，不发布空目录。
 
 以下路径均相对于各自的读者子目录；`<reader_id>` 与子目录同名：
 
@@ -103,7 +103,8 @@
 | --- | --- | --- |
 | `unread` | `null` | 未评价，不满足 |
 | `scored` | 12 小级之一 | 已评价，满足 |
-| `not_scorable` | `null` | 已判定不可评，满足，不要求文字或录音 |
+| `large_opacity` | `null` | 已标记大阴影，满足。含此状态的记录使用载荷版本 8 |
+| `not_scorable` | `null` | 旧版记录中已判定不可评，满足 |
 
 12 小级及 CSV 编码如下；应按此顺序处理，不能按字符串字典序排序：
 
@@ -190,7 +191,7 @@ zone,zone_name,state,profusion_code,major_category,alternative_category,
 partition_state,audio_count,audio_paths,updated_at
 ```
 
-质量、病例状态、分区状态及录音索引在该病例的六行中重复。`major_category`、`alternative_category` 表示小级斜线前后的分量；末端可能为 `-` 或 `+`，CSV 保护会为这些符号加前导单引号，不应强转为整数。需要精确原始分量时，从 JSON 的 `grade` 拆分。未评 / 不可评的三个密集度列为空，区别由 `state` 决定。无分区时 `partition_state=not_generated`；多段录音的相对路径在 `audio_paths` 中用 `|` 分隔。
+质量、病例状态、分区状态及录音索引在该病例的六行中重复。`major_category`、`alternative_category` 表示小级斜线前后的分量；末端可能为 `-` 或 `+`，CSV 保护会为这些符号加前导单引号，不应强转为整数。需要精确原始分量时，从 JSON 的 `grade` 拆分。未评、大阴影和旧版不可评的三个密集度列为空，区别由 `state` 决定。无分区时 `partition_state=not_generated`；多段录音的相对路径在 `audio_paths` 中用 `|` 分隔。
 
 空间 CSV 的列顺序为：
 
@@ -234,7 +235,7 @@ if data["schema_version"] != 7:
     raise ValueError("不支持的导出封装版本")
 
 for record in data["records"]:
-    if record["schema_version"] not in (6, 7):
+    if record["schema_version"] not in (6, 7, 8):
         raise ValueError("不支持的记录版本")
     print(record["case_id"], record["quality"]["grade"], record["zones"]["RU"])
     if record["partition"] is not None:

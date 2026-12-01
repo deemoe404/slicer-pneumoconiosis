@@ -27,10 +27,10 @@ try:
     assert [w._zonesFromUI()[z]["grade"] for z in zone_order] == ["2/1", "2/2", "2/3", "3/2", "3/3", "3/+"]
     result["checks"].append("new process restores remaining six grade levels")
     assert w.selectCase(2)
-    assert w._zonesFromUI()["RU"] == {"state": "not_scorable", "grade": None}
+    assert w._zonesFromUI()["RU"] == {"state": "large_opacity", "grade": None}
     assert w.currentRecord["status"] == "complete"
     assert not w.currentRecord["audio"] and "note" not in w.currentRecord
-    result["checks"].append("new process restores non-scorable completed status without text or mandatory audio")
+    result["checks"].append("new process restores a completed case with a large opacity without text or mandatory audio")
     # Pixel orientation must preserve the original image's left/right and up/down.
     import numpy as np
     import vtk

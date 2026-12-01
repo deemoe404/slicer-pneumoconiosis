@@ -1,4 +1,4 @@
-"""Compact twelve-step native slider with explicit unread/non-scorable states."""
+"""Compact twelve-step native slider with explicit zone rating states."""
 import qt
 
 from .core import GRADES
@@ -112,19 +112,19 @@ class GradeSlider(qt.QWidget):
         self.valueLabel.setFixedSize(46, 24)
         self.valueLabel.setAlignment(qt.Qt.AlignCenter)
         layout.addWidget(self.valueLabel)
-        self.notScorableButton = qt.QToolButton()
-        self.notScorableButton.setText("不可评")
-        self.notScorableButton.setCheckable(True)
-        self.notScorableButton.setAutoRaise(True)
-        self.notScorableButton.setToolTip(zone_name + "：记为不可评价；如需说明，可录入语音备注。")
-        self.notScorableButton.setStyleSheet("""
+        self.largeOpacityButton = qt.QToolButton()
+        self.largeOpacityButton.setText("大阴影")
+        self.largeOpacityButton.setCheckable(True)
+        self.largeOpacityButton.setAutoRaise(True)
+        self.largeOpacityButton.setToolTip(f"将{zone_name}肺区标记为大阴影，计入已评肺区。")
+        self.largeOpacityButton.setStyleSheet("""
                 QToolButton {color:#68788c; background:#f6f8fb; border:1px solid #ccd4de; border-radius:3px; padding:2px 4px;}
                 QToolButton:hover {background:#edf2f7; color:#334155;}
                 QToolButton:checked {background:#e8edf4; color:#3e536e;}
                 QToolButton:disabled {color:#b0bac7;}
             """)
-        self.notScorableButton.connect("clicked()", lambda: self.choose_state("not_scorable"))
-        layout.addWidget(self.notScorableButton)
+        self.largeOpacityButton.connect("clicked()", lambda: self.choose_state("large_opacity"))
+        layout.addWidget(self.largeOpacityButton)
         self.slider.connect("sliderMoved(int)", self.preview)
         self.slider.connect("valueChanged(int)", self.commit)
         self.slider.connect("sliderReleased()", lambda: self.commit(self.slider.sliderPosition))
@@ -175,7 +175,7 @@ class GradeSlider(qt.QWidget):
 
     def refresh(self):
         self.show_value(self._value)
-        self.notScorableButton.setChecked(self._value == "not_scorable")
+        self.largeOpacityButton.setChecked(self._value == "large_opacity")
 
     def show_value(self, value):
         self.selectionMark.setVisible(value in GRADES)
@@ -189,7 +189,7 @@ class GradeSlider(qt.QWidget):
             color, background = GROUP_COLORS[group], GROUP_BACKGROUNDS[group]
         else:
             color, background = ("#aa5555", "#fbefef") if value == "unread" else ("#68788c", "#edf1f5")
-        self.valueLabel.setText({"unread": "未评", "not_scorable": "不可评"}.get(value, value))
+        self.valueLabel.setText({"unread": "未评", "large_opacity": "大阴影", "not_scorable": "不可评"}.get(value, value))
         self.valueLabel.setStyleSheet(f"color:{color}; background:{background}; border:1px solid #ccd4de; border-radius:3px; font-weight:600;")
 
     def preview(self, position):

@@ -160,7 +160,7 @@ def run():
             check(control.slider.value == step and control.value == GRADES[step]
                   and w.store.get(w.cases[0]["case_id"], "reader-01")["zones"]["RU"]["grade"] == GRADES[step],
                   f"clicking the track jumps directly to grade {GRADES[step]} and saves it")
-        control.notScorableButton.click()
+        control.largeOpacityButton.click()
         mouse(control.slider, qt.QEvent.MouseButtonPress, 0)
         mouse(control.slider, qt.QEvent.MouseMove, 11)
         check(control.value == "0/-" and control.valueLabel.text == "3/+", "dragging previews the exact grade without writing intermediate ratings")
@@ -199,11 +199,11 @@ def run():
         for i, zone in enumerate(ZONES):
             rate(w, zone, GRADES[i + 6])
         second_zones = w._zonesFromUI()
-        w.gradeSliders["LL"].notScorableButton.click()
-        check(w._zonesFromUI()["LL"]["state"] == "not_scorable"
+        w.gradeSliders["LL"].largeOpacityButton.click()
+        check(w._zonesFromUI()["LL"]["state"] == "large_opacity"
               and all(w._zonesFromUI()[zone] == second_zones[zone] for zone in ZONES if zone != "LL")
-              and w.store.get(w.cases[1]["case_id"], "reader-01")["zones"]["LL"]["state"] == "not_scorable",
-              "a zone can be marked non-scorable without changing another zone")
+              and w.store.get(w.cases[1]["case_id"], "reader-01")["zones"]["LL"]["state"] == "large_opacity",
+              "a zone can be marked as large opacity without changing another zone")
         rate(w, "LL", GRADES[-1])
         check(w.flushSave(), "all twelve small grades accepted in actual Slicer UI")
         check(w.selectCase(0) and w._zonesFromUI() == first_zones, "switch back restores exact six-zone ratings")
@@ -228,19 +228,19 @@ def run():
         check(w.currentRecord["quality"]["grade"] == 2, "storage retry preserves the quality selection made before the failure")
         check(w.saveLabel.isVisible() and "已自动保存" in w.saveLabel.text and not w.retryButton.isVisible(), "successful saves keep the saved status visible and hide retry")
         check(w.completeButton.property("completionState") == "ready", "a successful storage retry restores green completion")
-        # Non-scorable is a valid result without mandatory text or audio.
+        # Large opacity is a valid result without mandatory text or audio.
         w.selectCase(2)
         w.features.qualityChoices.buttons[4].click()
         w.features.defects["照片偏黑"].click()
         w.features.stage.buttons["无尘肺"].click()
         for zone in ZONES:
             rate(w, zone, "0/0")
-        w.gradeSliders["RU"].notScorableButton.click()
+        w.gradeSliders["RU"].largeOpacityButton.click()
         check(w.gradeSliders["RU"].property("completionState") == "ready" and w.ratingsWidget.property("completionState") == "ready",
-              "choosing non-scorable immediately turns the lung zone and rating group green")
+              "marking a large opacity immediately turns the lung zone and rating group green")
         check(not w.features.audio and w.completeButton.property("completionState") == "ready",
-              "a non-scorable case can complete without a mandatory recording")
-        check(w.completeCase(), "non-scorable status completes and advances without text input")
+              "a case with a large opacity can complete without a mandatory recording")
+        check(w.completeCase(), "large-opacity status completes and advances without text input")
         for index in range(len(w.cases)):
             check(w.selectCase(index), f"native DICOM reader loads sample {index + 1:02d}")
             check(list(w.volume.GetImageData().GetDimensions()) == [w.cases[index]["columns"], w.cases[index]["rows"], 1], f"sample {index + 1:02d} retains original pixel dimensions")
@@ -254,7 +254,7 @@ def run():
               "CSV and JSON omit the removed text-note field")
         exported_grades = {z["grade"] for r in package["records"] for z in r["zones"].values() if z["grade"]}
         check(exported_grades == set(GRADES), "all twelve grades export losslessly")
-        check(package["records"][2]["zones"]["RU"] == {"state": "not_scorable", "grade": None}, "non-scorable exports as null, never zero")
+        check(package["records"][2]["zones"]["RU"] == {"state": "large_opacity", "grade": None}, "large opacity exports as null, never zero")
         # Return to an unread case for a clean UI preview without invented clinical grades.
         w.readerCombo.setCurrentIndex(w.readerCombo.findData("reader-03"))
         w.changeReader()
@@ -270,9 +270,9 @@ def run():
         # Representative UI preview stays in this isolated QA project.
         for zone, grade in zip(ZONES[:4], ("0/1", "1/2", "2/2", "3/+")):
             rate(w, zone, grade)
-        w.gradeSliders["LL"].notScorableButton.click()
+        w.gradeSliders["LL"].largeOpacityButton.click()
         events(.1)
-        check(w.ratingsWidget.grab().save(str(OUT / "slider-scored-preview.png")), "capture grouped ratings and explicit unread/non-scorable states")
+        check(w.ratingsWidget.grab().save(str(OUT / "slider-scored-preview.png")), "capture grouped ratings and explicit unread/large-opacity states")
         REPORT["success"] = True
     except Exception:
         REPORT["success"] = False

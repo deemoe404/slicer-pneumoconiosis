@@ -49,7 +49,7 @@ def empty_zones():
 def has_reading_activity(record):
     """Ignore navigation/display saves and unreviewed machine-only partitions."""
     quality = record.get("quality") or {}
-    return (any(zone["state"] in ("scored", "not_scorable") for zone in record["zones"].values())
+    return (any(zone["state"] in ("scored", "large_opacity", "not_scorable") for zone in record["zones"].values())
             or any((record.get("diagnosis") or {}).values()) or bool(quality.get("defects"))
             or quality.get("grade") is not None or bool(quality.get("reason", "").strip())
             or bool(record.get("spatial_annotations")) or bool(record.get("audio"))
@@ -70,10 +70,10 @@ def validate_zones(zones):
     for zone in ZONES:
         value = zones[zone]
         state, grade = value.get("state"), value.get("grade")
-        if state not in ("unread", "scored", "not_scorable"):
+        if state not in ("unread", "scored", "large_opacity", "not_scorable"):
             raise ValueError("无效的区域评价状态。")
         if (state == "scored" and grade not in GRADES) or (state != "scored" and grade is not None):
-            raise ValueError("密集度必须为标准 12 小级；未评和不可评价不能填写密集度。")
+            raise ValueError("仅评分状态可填写密集度，请选择标准 12 小级之一。")
         normalized[zone] = {"state": state, "grade": grade}
     return normalized
 
@@ -334,7 +334,8 @@ class AnnotationStore:
                 raise ValueError("分区不对应当前原始胸片，已停止保存。")
             if partition["state"] == "confirmed" and partition.get("confirmed_by") != reader:
                 raise ValueError("分区确认不属于当前读者，请由当前读者重新确认。")
-        payload = {"schema_version": 7, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
+        record_version = 8 if any(z["state"] == "large_opacity" for z in zones.values()) else 7
+        payload = {"schema_version": record_version, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
                    "zones": zones, "status": status, "display": display or {},
                    "diagnosis": diagnosis, "image": image, "spatial_annotations": spatial, "quality": quality,
                    "partition": partition, "audio": audio}
