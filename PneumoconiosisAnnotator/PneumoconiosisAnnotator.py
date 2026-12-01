@@ -768,10 +768,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self.markupNameEdit.setEnabled(active and selected is not None)
             if not self.markupNameEdit.hasFocus():
                 self.markupNameEdit.setText(selected.GetName() if selected else "")
-            self.finishMarkupButton.setText("结束绘制" if placing else "继续绘制")
-            self.finishMarkupButton.setEnabled(active and (placing or (selected is not None and
-                (selected.GetAttribute("PneumoconiosisKind") == "polygon" or (not point and selected.GetNumberOfDefinedControlPoints() < 2)))))
-            if placing:
+            if point and not placing:
+                self.finishMarkupButton.setText("结束调整" if self.markups.editing_point_id else "调整位置")
+            else:
+                self.finishMarkupButton.setText("结束绘制" if placing else "继续绘制")
+            self.finishMarkupButton.setEnabled(active and (placing or point or (selected is not None and
+                (selected.GetAttribute("PneumoconiosisKind") == "polygon" or selected.GetNumberOfDefinedControlPoints() < 2))))
+            if self.markups.editing_point_id:
+                self.spatialHint.setText("拖动选中的点调整位置，Esc 结束。")
+            elif placing:
                 self.spatialHint.setText("按住左键沿边界描画，松开闭合区域，Esc 结束。" if self.markups.point_type in REGION_TYPES else "单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
             else:
                 self.spatialHint.setText("p/q/r 单击落点，s/t/u 按住左键描画区域。Esc 结束。")
@@ -795,7 +800,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.flushSave()
 
     def finishOrContinueMarkup(self):
-        if self.markups.placing_id or self.markups.point_type:
+        if self.markups.placing_id or self.markups.point_type or self.markups.editing_point_id:
             self.markups.finish()
             if self.flushSave():
                 record = next((r for r in self.currentRecord["spatial_annotations"] if r["id"] == self.markups.selected_id), None)

@@ -47,6 +47,7 @@ class ImageMarkups(qt.QWidget):
         self.volume = None
         self.selected_id = None
         self.placing_id = None
+        self.editing_point_id = None
         self.updating = False
         self.last_snapshot = []
         self.point_type = None
@@ -55,6 +56,8 @@ class ImageMarkups(qt.QWidget):
         self.image = {}
         self.view = slicer.app.layoutManager().sliceWidget("Red").sliceView()
         self.slice = slicer.app.layoutManager().sliceWidget("Red").mrmlSliceNode()
+        self.viewport = self.view.VTKWidget()
+        self.viewport.installEventFilter(self)
         self.view.installEventFilter(self)
         self.escape = qt.QShortcut(qt.QKeySequence("Esc"), self.view)
         self.escape.setEnabled(False)
@@ -78,6 +81,7 @@ class ImageMarkups(qt.QWidget):
         self.interaction.RemoveObserver(self.interaction_observer)
         slicer.mrmlScene.RemoveObserver(self.scene_observer)
         self.slice.RemoveObserver(self.view_observer)
+        self.viewport.removeEventFilter(self)
         self.view.removeEventFilter(self)
         self.escape.deleteLater()
 
@@ -130,6 +134,8 @@ class ImageMarkups(qt.QWidget):
         node.SetAttribute("PneumoconiosisKind", kind)
         node.SetAttribute("PneumoconiosisCaseID", self.volume.GetName())
         node.SetName(label)
+        if kind == "opacity_point":
+            node.SetLocked(True)
         node.CreateDefaultDisplayNodes()
         if kind == "circle":
             node.SetShapeName(node.Ring)
@@ -232,25 +238,35 @@ class ImageMarkups(qt.QWidget):
     def start_points(self, label):
         self.finish()
         self.point_type = label
+        self.view.setViewCursor(qt.QCursor(qt.Qt.CrossCursor))
         self.escape.setEnabled(True)
         self.selection_changed()
 
     def eventFilter(self, obj, event):
         mouse = event.type()
-        if obj == self.view and self.point_type and mouse in (
-                qt.QEvent.MouseButtonPress, qt.QEvent.MouseMove, qt.QEvent.MouseButtonRelease):
+        if self.point_type and obj in (self.viewport, self.view) and mouse in (
+                qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick, qt.QEvent.MouseMove, qt.QEvent.MouseButtonRelease):
             drag = self.stroke is not None
+            if (mouse == qt.QEvent.MouseMove and not drag and event.modifiers() == qt.Qt.NoModifier
+                    and event.buttons() in (qt.Qt.NoButton, qt.Qt.LeftButton)):
+                # Leave pan gestures to Slicer, but don't run native hover picking while drawing.
+                if self.viewport.cursor.shape() != qt.Qt.CrossCursor:
+                    self.view.setViewCursor(qt.QCursor(qt.Qt.CrossCursor))
+                event.accept()
+                return True
             if drag or (mouse != qt.QEvent.MouseMove and event.button() == qt.Qt.LeftButton
                         and event.modifiers() == qt.Qt.NoModifier):
                 ratio = self.view.devicePixelRatioF()
-                xy = [event.x() * ratio, (self.view.height - 1 - event.y()) * ratio, 0, 1]
+                pixel = obj.mapTo(self.view, event.pos())
+                xy = [pixel.x() * ratio, (self.view.height - 1 - pixel.y()) * ratio, 0, 1]
                 world = self.slice.GetXYToRAS().MultiplyPoint(xy)
                 matrix = vtk.vtkMatrix4x4()
                 self.volume.GetRASToIJKMatrix(matrix)
                 i, j, k, _ = matrix.MultiplyPoint(world)
                 inside = (abs(k) <= .001 and -.5 <= i <= self.image["columns"] - .5
                           and -.5 <= j <= self.image["rows"] - .5)
-                if mouse == qt.QEvent.MouseButtonPress and inside:
+                # Qt delivers the second press of a rapid pair as a double-click.
+                if mouse in (qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick) and inside:
                     if self.point_type not in REGION_TYPES:
                         node = self._create_node(uuid.uuid4().hex, "opacity_point", self.point_type)
                         node.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
@@ -265,7 +281,7 @@ class ImageMarkups(qt.QWidget):
                         _style_markup(display, "polygon", self.point_type)
                         self.stroke_pixels = []
                 if self.stroke is not None:
-                    pos = np.array([event.x(), event.y()])
+                    pos = np.array([pixel.x(), pixel.y()])
                     if inside and (not self.stroke_pixels or np.linalg.norm(pos - self.stroke_pixels[-1]) >= 4):
                         if not self.stroke_pixels or np.linalg.norm(pos - self.stroke_pixels[0]) >= 4:
                             self.stroke_pixels.append(pos)
@@ -285,6 +301,7 @@ class ImageMarkups(qt.QWidget):
                                 self.updating = False
                             self._node_changed(node, None)
                         self._discard_stroke()
+                event.accept()
                 return True
         if obj == self.view and event.type() == qt.QEvent.Resize:
             self._position_labels()
@@ -325,7 +342,10 @@ class ImageMarkups(qt.QWidget):
         finally:
             self.updating = False
         self.last_snapshot = snapshot
-        self.selected_id = node.GetAttribute("PneumoconiosisAnnotationID")
+        identifier = node.GetAttribute("PneumoconiosisAnnotationID")
+        if self.editing_point_id and self.editing_point_id != identifier:
+            self.finish()
+        self.selected_id = identifier
         if self.placing_id == self.selected_id and node.GetAttribute("PneumoconiosisKind") == "circle" and node.GetNumberOfDefinedControlPoints() >= 2:
             self.finish()
         self.changed(snapshot)
@@ -336,7 +356,8 @@ class ImageMarkups(qt.QWidget):
             self.finish()
 
     def select(self, identifier):
-        if self.placing_id and identifier != self.placing_id:
+        if (self.placing_id and identifier != self.placing_id
+                or self.editing_point_id and identifier != self.editing_point_id):
             self.finish()
         self.selected_id = identifier
         if identifier in self.nodes:
@@ -361,6 +382,12 @@ class ImageMarkups(qt.QWidget):
         node = self.nodes.get(self.selected_id)
         if node is None:
             return
+        if node.GetAttribute("PneumoconiosisKind") == "opacity_point":
+            self.editing_point_id = self.selected_id
+            node.SetLocked(False)
+            self.escape.setEnabled(True)
+            self.selection_changed()
+            return
         slicer.modules.markups.logic().SetActiveListID(node)
         slicer.app.applicationLogic().GetSelectionNode().SetReferenceActivePlaceNodeClassName(node.GetClassName())
         self.interaction.SetPlaceModePersistence(1)
@@ -375,7 +402,13 @@ class ImageMarkups(qt.QWidget):
 
     def finish(self):
         self._discard_stroke()
-        if self.point_type:
+        if self.point_type or self.editing_point_id:
+            if self.editing_point_id:
+                node = self.nodes.get(self.editing_point_id)
+                self.editing_point_id = None
+                if node is not None:
+                    node.SetLocked(True)
+            self.view.unsetViewCursor()
             self.point_type = None
             self.escape.setEnabled(False)
             if not self.updating:

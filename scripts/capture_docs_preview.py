@@ -111,26 +111,39 @@ def capture():
     events()
     inverse.DeepCopy(node.GetXYToRAS())
     inverse.Invert()
-    for label, i, j in (("p", .30, .4), ("p", .36, .44), ("q", .60, .52)):
+    placements = (("p", .30, .4, qt.QEvent.MouseButtonPress),
+                  ("p", .303, .4, qt.QEvent.MouseButtonDblClick),
+                  ("q", .60, .52, qt.QEvent.MouseButtonPress))
+    viewport = view.VTKWidget()
+    for label, i, j, press in placements:
         if widget.markups.point_type != label:
             widget.pointButtons[label].click()
         x, y, _, _ = inverse.MultiplyPoint(ras.MultiplyPoint([columns*i, rows*j, 0, 1]))
         pixel = qt.QPoint(round(x/ratio), round(view.height - 1 - y/ratio))
-        for kind, held in ((qt.QEvent.MouseButtonPress, qt.Qt.LeftButton), (qt.QEvent.MouseButtonRelease, qt.Qt.NoButton)):
-            event = qt.QMouseEvent(kind, qt.QPointF(pixel), qt.QPointF(view.mapToGlobal(pixel)),
-                                   qt.Qt.LeftButton, held, qt.Qt.NoModifier)
-            slicer.app.sendEvent(view, event)
+        global_pixel = view.mapToGlobal(pixel)
+        local_pixel = viewport.mapFromGlobal(global_pixel)
+        for kind, button, held in ((qt.QEvent.MouseMove, qt.Qt.NoButton, qt.Qt.NoButton),
+                                   (press, qt.Qt.LeftButton, qt.Qt.LeftButton),
+                                   (qt.QEvent.MouseButtonRelease, qt.Qt.LeftButton, qt.Qt.NoButton)):
+            event = qt.QMouseEvent(kind, qt.QPointF(local_pixel), qt.QPointF(global_pixel),
+                                   button, held, qt.Qt.NoModifier)
+            slicer.app.sendEvent(viewport, event)
+        assert viewport.cursor.shape() == qt.Qt.CrossCursor
     slicer.app.sendEvent(widget.markups.escape, qt.QShortcutEvent(widget.markups.escape.key, widget.markups.escape.id()))
     assert widget.markups.point_type is None
     assert [p["label"] for p in widget.spatialState] == ["p", "p", "q"]
+    assert all(n.GetLocked() for n in widget.markups.nodes.values())
+    assert widget.spatialState[0]["points_ijk"] != widget.spatialState[1]["points_ijk"]
     widget.pointType.setCurrentIndex(2)
     assert widget.flushSave()
     from PneumoconiosisLib.labelme_export import label_file
     exported, skipped = label_file(widget.currentRecord)
     assert not skipped and [p["label"] for p in exported["shapes"]] == ["p", "p", "r"]
-    for shape, (i, j) in zip(exported["shapes"], ((.30, .4), (.36, .44), (.60, .52))):
+    for shape, (_label, i, j, _press) in zip(exported["shapes"], placements):
         assert shape["shape_type"] == "point" and np.allclose(shape["points"][0], [columns*i, rows*j], atol=4)
     ids = [p["id"] for p in widget.currentRecord["spatial_annotations"]]
+    assert widget.finishMarkupButton.text == "调整位置"
+    widget.finishMarkupButton.click()
     start = tuple(round(v) for v in inverse.MultiplyPoint(ras.MultiplyPoint([columns*.60, rows*.52, 0, 1]))[:2])
     end = tuple(round(v) for v in inverse.MultiplyPoint(ras.MultiplyPoint([columns*.64, rows*.55, 0, 1]))[:2])
     interactor = view.interactorStyle().GetInteractor()
@@ -142,6 +155,8 @@ def capture():
     assert widget.flushSave()
     moved = widget.currentRecord["spatial_annotations"][-1]
     assert np.allclose(moved["points_ijk"][0][:2], [columns*.64, rows*.55], atol=4), moved
+    widget.finishMarkupButton.click()
+    assert all(n.GetLocked() for n in widget.markups.nodes.values())
     widget.readerCombo.setCurrentIndex(widget.readerCombo.findData("reader-02"))
     assert widget.features.stage.value is None and not widget.spatialState
     widget.features.stage.buttons["无尘肺"].click()
