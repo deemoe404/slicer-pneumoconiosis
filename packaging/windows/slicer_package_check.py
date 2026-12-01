@@ -152,6 +152,9 @@ try:
           and [label.text for label in w.gradeRuler.labels] == ["−", "0", "1", "0", "1", "2", "1", "2", "3", "2", "3", "+"],
           "installed rating ruler groups all twelve grades into four major levels")
     slider = w.gradeSliders["RU"].slider
+    for ruler in w.lungRulers.values():
+        check(all(ruler.labels[i].x - (ruler.labels[i - 1].x + ruler.labels[i - 1].width) == 6
+                  for i in (3, 6, 9)), "installed rulers separate the four grade groups by six pixels")
     for step in (8, 2, 11, 0):
         point = qt.QPoint(round((step + .5) * slider.width / len(GRADES)), slider.height // 2)
         for kind, held in ((qt.QEvent.MouseButtonPress, qt.Qt.LeftButton), (qt.QEvent.MouseButtonRelease, qt.Qt.NoButton)):
@@ -167,6 +170,11 @@ try:
         zone = w.store.get(w.currentRecord["case_id"], w.currentReader)["zones"]["RU"]
         check(flag.isChecked() == selected and zone.get("large_opacity", False) == selected
               and zone["grade"] == GRADES[0], "toggling large opacity preserves the installed slider grade")
+    for label in ("p", "s"):
+        w.pointButtons[label].click()
+        check(w.markups.viewport.cursor.shape() == qt.Qt.ArrowCursor,
+              f"installed {label} annotation mode uses the default arrow")
+    w.markups.finish()
     # The compiled extension must be usable in the relocated, offline installation.
     w.markups.start("circle")
     circle = w.markups.nodes[w.markups.selected_id]
@@ -222,7 +230,12 @@ try:
                                  "jobs": list(w.features.jobs), "case": w.currentRecord["case_id"]}
     check(not w.features.jobs and w.features.partition.state is not None, "GUI runs the real lung model through QProcess")
     check(w.features.partition.state["state"] == "pending_review", "machine partition awaits confirmation")
-    check(w.features.partition.overlay.GetSegmentation().GetNumberOfSegments() == 6, "six native overlay segments are present")
+    overlay = w.features.partition.overlay
+    segments = overlay.GetSegmentation()
+    check(segments.GetNumberOfSegments() == 6, "six native overlay segments are present")
+    check(overlay.GetDisplayNode().GetOpacity2DFill() == 0 and
+          all(tuple(segments.GetNthSegment(i).GetColor()) == (1., 0., 0.) for i in range(6)),
+          "installed lung partition uses red outlines with no fill")
     reference_view = slicer.app.layoutManager().sliceWidget("PneumoReference")
     check(reference_view.mrmlSliceCompositeNode().GetBackgroundVolumeID() == w.references.volume.GetID()
           and all(not node.GetDisplayNode().IsDisplayableInView(reference_view.mrmlSliceNode().GetID())
