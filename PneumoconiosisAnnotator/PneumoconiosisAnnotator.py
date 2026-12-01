@@ -18,7 +18,7 @@ if str(MODULE_DIR) not in sys.path:
     sys.path.insert(0, str(MODULE_DIR))
 from PneumoconiosisLib.dicom_source import verified_dicom_path
 from PneumoconiosisLib.core import (
-    AnnotationStore, GRADES, ZONES, ZONE_NAMES, completion_issues, shape_issue, scan_cases,
+    AnnotationStore, GRADES, ZONES, ZONE_NAMES, completion_issues, repaired_polygon, shape_issue, scan_cases,
     validate_complete, validate_reader, validate_spatial, zone_is_assessed,
 )
 from PneumoconiosisLib.markups import ImageMarkups, OPACITY_COLORS, REGION_TYPES
@@ -330,6 +330,11 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.pointType.addItems(list(OPACITY_TYPES))
         self.pointType.connect("currentIndexChanged(int)", lambda index: self.renameMarkup(OPACITY_TYPES[index]))
         selection.addWidget(self.pointType)
+        self.repairMarkupButton = qt.QPushButton("修正小环")
+        self.repairMarkupButton.setToolTip("去除选中轮廓的交叉小环，保留主轮廓。")
+        self.repairMarkupButton.hide()
+        self.repairMarkupButton.connect("clicked()", self.repairMarkup)
+        selection.addWidget(self.repairMarkupButton)
         self.deleteMarkupButton = qt.QPushButton("删除")
         self.deleteMarkupButton.connect("clicked()", self.deleteMarkup)
         selection.addWidget(self.deleteMarkupButton)
@@ -795,6 +800,9 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             if point:
                 self.pointType.setCurrentIndex(self.pointType.findText(selected.GetName()))
             self.markupList.setEnabled(active and bool(self.markups.nodes))
+            repairable = bool(selected_issue and not placing and records[self.markups.selected_id]["kind"] == "polygon"
+                              and repaired_polygon(records[self.markups.selected_id]["points_ijk"]))
+            self.repairMarkupButton.setVisible(repairable)
             self.deleteMarkupButton.setEnabled(active and selected is not None)
             self.markupNameEdit.setEnabled(active and selected is not None)
             if not self.markupNameEdit.hasFocus():
@@ -809,6 +817,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 self.spatialHint.setText("拖动选中的点调整位置，Esc 结束。")
             elif placing:
                 self.spatialHint.setText("按住左键沿边界描画，松开即可完成这一处。" if self.markups.point_type in REGION_TYPES else "单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
+            elif repairable:
+                self.spatialHint.setText("轮廓有一处交叉小环，可点「修正小环」保留主轮廓。")
             elif selected_issue:
                 self.spatialHint.setText(selected_issue)
             else:
@@ -827,6 +837,10 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
     def renameMarkup(self, text):
         if not self.spatialUpdating and text.strip():
             self.markups.rename(text.strip())
+
+    def repairMarkup(self):
+        self.markups.repair_selected_loop()
+        self.flushSave()
 
     def deleteMarkup(self):
         self.markups.remove()

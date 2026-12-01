@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "PneumoconiosisAnnotator"))
-from PneumoconiosisLib.core import AnnotationStore, GRADES, GRADE_CODES, ZONES, completion_issues, empty_zones, freehand_vertex_count, polygon_issue, validate_complete
+from PneumoconiosisLib.core import AnnotationStore, GRADES, GRADE_CODES, ZONES, completion_issues, empty_zones, freehand_vertex_count, polygon_issue, repaired_polygon, validate_complete
 
 
 class PersistenceTests(unittest.TestCase):
@@ -339,6 +339,37 @@ class PersistenceTests(unittest.TestCase):
         for stroke in (outline, concave, [(0, 0), (40, 40), (0, 40), (40, 0)],
                        [(0, 0), (8, 8), (0, 8), (8, 0)], [(0, 0), (5, 0)]):
             self.assertEqual(freehand_vertex_count(stroke, 4), len(stroke))
+
+    def test_small_crossing_loop_repairs_only_the_local_geometry(self):
+        path = [(0, 0), (48, 0), (62, 0), (55, 8), (55, -5), (75, -5),
+                (100, 0), (100, 100), (65, 77), (0, 100)]
+        main = [(55, 0), *path[4:], *path[:2]]
+        # Include a stroke sampled exactly at the crossing on one or both passes.
+        for stroke in (path, [*path[:2], (55, 0), *path[2:]],
+                       [*path[:2], (55, 0), *path[2:4], (55, 0), *path[4:]]):
+            for scale in (.5, 10):
+                points = [(10 + x * scale, 20 + y * scale, 0) for x, y in stroke]
+                expected = [(10 + x * scale, 20 + y * scale, 0) for x, y in main]
+                for shift in range(len(points)):
+                    rotated = points[shift:] + points[:shift]
+                    for trace, ring in ((rotated, expected), (rotated[::-1], expected[::-1])):
+                        repaired = repaired_polygon(trace)
+                        self.assertIsNotNone(repaired)
+                        start = ring.index(repaired[0])
+                        self.assertEqual(list(repaired), ring[start:] + ring[:start])
+                        self.assertIsNone(polygon_issue(repaired))
+
+    def test_repair_preserves_valid_polygons_and_ambiguous_drafts(self):
+        for outline in (
+            [(0, 0), (40, 0), (40, 40), (20, 15), (0, 40)],  # Valid concavity
+            [(0, 0), (100, 100), (0, 100), (100, 0)],         # Comparable lobes
+            [(0, 0), (48, 0), (56, 0), (55, 85), (55, -5), (100, 0), (100, 100), (0, 100)],  # Long spike
+            [(0, 0), (80, 0), (40, 7), (40, -4), (20, -4), (20, 8), (0, 80)],  # Two crossings
+            [(0, 0), (80, 0), (20, 0), (90, 0), (90, 100), (0, 100)],          # Overlap
+            [(0, 0), (20, 10)],
+        ):
+            with self.subTest(outline=outline):
+                self.assertIsNone(repaired_polygon([(x, y, 0) for x, y in outline]))
 
     def test_bad_spatial_coordinate_cannot_overwrite_and_deletion_is_audited(self):
         point = self.spatial("circle", [[100, 200, 0], [120, 240, 0]])

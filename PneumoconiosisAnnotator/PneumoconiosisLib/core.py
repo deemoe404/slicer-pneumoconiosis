@@ -138,36 +138,95 @@ def polygon_issue(points):
     return _polygon_issue(tuple((p[0], p[1]) for p in points))
 
 
+def _cross(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _on_segment(a, b, p):
+    return (abs(_cross(a, b, p)) < 1e-8 and
+            min(a[0], b[0]) - 1e-8 <= p[0] <= max(a[0], b[0]) + 1e-8 and
+            min(a[1], b[1]) - 1e-8 <= p[1] <= max(a[1], b[1]) + 1e-8)
+
+
+def _intersecting_edges(xy):
+    edges = list(zip(xy, xy[1:] + xy[:1]))
+    for i, (a, b) in enumerate(edges):
+        for j in range(i + 2, len(edges)):
+            if i == 0 and j == len(edges) - 1:
+                continue
+            c, d = edges[j]
+            if (max(a[0], b[0]) + 1e-8 < min(c[0], d[0]) or max(c[0], d[0]) + 1e-8 < min(a[0], b[0])
+                    or max(a[1], b[1]) + 1e-8 < min(c[1], d[1]) or max(c[1], d[1]) + 1e-8 < min(a[1], b[1])):
+                continue
+            crossed = _cross(a, b, c) * _cross(a, b, d) < 0 and _cross(c, d, a) * _cross(c, d, b) < 0
+            if crossed or _on_segment(a, b, c) or _on_segment(a, b, d) or _on_segment(c, d, a) or _on_segment(c, d, b):
+                yield i, j
+
+
+def _double_area(points):
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1])))
+
+
 @lru_cache(maxsize=256)
 def _polygon_issue(xy):
     # Key by the actual vertices so editing a point always validates the new outline.
     if len(set(xy)) != len(xy):
         return "区域有重合顶点，请拖开或删除重复点。"
-
-    def cross(a, b, c):
-        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-
-    def on_segment(a, b, p):
-        return (abs(cross(a, b, p)) < 1e-8 and
-                min(a[0], b[0]) - 1e-8 <= p[0] <= max(a[0], b[0]) + 1e-8 and
-                min(a[1], b[1]) - 1e-8 <= p[1] <= max(a[1], b[1]) + 1e-8)
-
-    edges = list(zip(xy, xy[1:] + xy[:1]))
-    for i, (a, b) in enumerate(edges):
-        for j in range(i + 1, len(edges)):
-            if j == i + 1 or (i == 0 and j == len(edges) - 1):
-                continue
-            c, d = edges[j]
-            crossed = cross(a, b, c) * cross(a, b, d) < 0 and cross(c, d, a) * cross(c, d, b) < 0
-            if crossed or any((on_segment(a, b, c), on_segment(a, b, d), on_segment(c, d, a), on_segment(c, d, b))):
-                return "区域轮廓存在交叉，请拖动顶点修正。"
-    if abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in edges)) < 1e-6:
+    if next(_intersecting_edges(xy), None) is not None:
+        return "区域轮廓存在交叉，请拖动顶点修正。"
+    if _double_area(xy) < 1e-6:
         return "区域面积为零，请移动顶点。"
     # Collinear adjacent edges must not fold back onto each other.
     for i, b in enumerate(xy):
         a, c = xy[i - 1], xy[(i + 1) % len(xy)]
-        if abs(cross(a, b, c)) < 1e-8 and (on_segment(a, b, c) or on_segment(b, c, a)):
+        if abs(_cross(a, b, c)) < 1e-8 and (_on_segment(a, b, c) or _on_segment(b, c, a)):
             return "区域边界重叠，请移动顶点。"
+    return None
+
+
+def repaired_polygon(points):
+    """Return a simple IJK outline only when one localized loop can be removed."""
+    if len(points) < 4 or not polygon_issue(points):
+        return None
+    return _remove_small_loop(tuple(tuple(p) for p in points))
+
+
+@lru_cache(maxsize=128)
+def _remove_small_loop(points):
+    crossing = None
+    for i, j in _intersecting_edges(points):
+        a, b = points[i], points[i + 1]
+        c, d = points[j], points[(j + 1) % len(points)]
+        start, end = _cross(c, d, a), _cross(c, d, b)
+        if abs(start - end) < 1e-12:
+            return None  # Overlapping segments have no unique junction.
+        t = start / (start - end)
+        point = tuple(round(x + t * (y - x), 6) for x, y in zip(a, b))
+        if crossing is None:
+            crossing = i, j, point
+        elif point != crossing[2]:
+            return None  # Multiple crossings may encode several intended regions.
+    if crossing is None:
+        return None
+    i, j, point = crossing
+    loops = []
+    for path in (points[i + 1:j + 1], points[j + 1:] + points[:i + 1]):
+        # A sample at the junction is already represented by the intersection.
+        if path and path[0] == point:
+            path = path[1:]
+        if path and path[-1] == point:
+            path = path[:-1]
+        loop = (point,) + path
+        if polygon_issue(loop):
+            return None
+        loops.append(loop)
+    small, main = sorted(loops, key=_double_area)
+    # Use relative area and perimeter so zoom, sample density, and stroke direction
+    # do not decide which part survives. Reject long thin lobes as well as figure eights.
+    def perimeter(loop):
+        return sum(math.dist(a, b) for a, b in zip(loop, loop[1:] + loop[:1]))
+    if _double_area(small) <= .05 * _double_area(main) and perimeter(small) <= .25 * perimeter(main):
+        return main
     return None
 
 

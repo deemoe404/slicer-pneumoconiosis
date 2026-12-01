@@ -9,7 +9,7 @@ import qt
 import slicer
 import vtk
 
-from .core import freehand_vertex_count, shape_issue
+from .core import freehand_vertex_count, repaired_polygon, shape_issue
 from .geometry import circle_geometry, measure, measurement_text
 
 
@@ -122,11 +122,7 @@ class ImageMarkups(qt.QWidget):
             volume.GetIJKToRASMatrix(matrix)
             for record in records:
                 node = self._create_node(record["id"], record["kind"], record["label"])
-                positions = vtk.vtkPoints()
-                positions.SetDataTypeToDouble()
-                for point in record["points_ijk"]:
-                    positions.InsertNextPoint(matrix.MultiplyPoint([*point, 1])[:3])
-                node.SetControlPointPositionsWorld(positions)
+                self._set_points_ijk(node, record["points_ijk"], matrix)
             self.last_snapshot = self.capture()
             self._update_visuals()
         finally:
@@ -313,18 +309,52 @@ class ImageMarkups(qt.QWidget):
         count = freehand_vertex_count(self.stroke_pixels, STROKE_SPACING)
         if count >= 3:
             node = self._create_node(uuid.uuid4().hex, "polygon", self.point_type)
-            state = node.StartModify()
-            self.updating = True
-            try:
-                for index in range(count):
-                    xyz = [0.0] * 3
-                    self.stroke.GetNthControlPointPositionWorld(index, xyz)
-                    node.AddControlPointWorld(vtk.vtkVector3d(*xyz))
-            finally:
-                node.EndModify(state)
-                self.updating = False
-            self._node_changed(node, None)
+            matrix = vtk.vtkMatrix4x4()
+            self.volume.GetRASToIJKMatrix(matrix)
+            points = self._points_ijk(self.stroke, count, matrix)
+            outline = repaired_polygon(points)
+            self._replace_polygon(node, outline or points)
+            if outline:
+                slicer.util.showStatusMessage("已自动去除轮廓中的交叉小环。", 3000)
         self.finish()
+
+    @staticmethod
+    def _points_ijk(node, count, matrix):
+        points = []
+        for index in range(count):
+            if node.GetNthControlPointPositionStatus(index) != slicer.vtkMRMLMarkupsNode.PositionDefined:
+                continue  # The cursor's preview point is not an annotation.
+            world = [0.0] * 3
+            node.GetNthControlPointPositionWorld(index, world)
+            ijk = matrix.MultiplyPoint(world + [1])
+            points.append([round(float(v), 6) for v in ijk[:3]])
+        return points
+
+    @staticmethod
+    def _set_points_ijk(node, points, matrix):
+        positions = vtk.vtkPoints()
+        positions.SetDataTypeToDouble()
+        for point in points:
+            positions.InsertNextPoint(matrix.MultiplyPoint([*point, 1])[:3])
+        node.SetControlPointPositionsWorld(positions)
+
+    def _replace_polygon(self, node, points):
+        matrix = vtk.vtkMatrix4x4()
+        self.volume.GetIJKToRASMatrix(matrix)
+        self.updating = True
+        try:
+            with slicer.util.NodeModify(node):
+                self._set_points_ijk(node, points, matrix)
+        finally:
+            self.updating = False
+        self._node_changed(node, None)
+
+    def repair_selected_loop(self):
+        record = next((r for r in self.last_snapshot if r["id"] == self.selected_id), None)
+        if record and record["kind"] == "polygon":
+            outline = repaired_polygon(record["points_ijk"])
+            if outline:
+                self._replace_polygon(self.nodes[self.selected_id], outline)
 
     def capture(self):
         if self.volume is None:
@@ -335,15 +365,8 @@ class ImageMarkups(qt.QWidget):
         for identifier, node in self.nodes.items():
             if node.GetScene() is None:
                 continue
-            points = []
             count = min(2, node.GetNumberOfControlPoints()) if node.GetAttribute("PneumoconiosisKind") == "circle" else node.GetNumberOfControlPoints()
-            for index in range(count):
-                if node.GetNthControlPointPositionStatus(index) != slicer.vtkMRMLMarkupsNode.PositionDefined:
-                    continue  # The cursor's preview point is not an annotation.
-                world = [0.0, 0.0, 0.0]
-                node.GetNthControlPointPositionWorld(index, world)
-                ijk = matrix.MultiplyPoint(world + [1])
-                points.append([round(float(v), 6) for v in ijk[:3]])
+            points = self._points_ijk(node, count, matrix)
             if points:
                 result.append({"id": identifier, "kind": node.GetAttribute("PneumoconiosisKind"),
                                "label": node.GetName(), "points_ijk": points})
