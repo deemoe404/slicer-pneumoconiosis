@@ -34,7 +34,7 @@
 | 已验证平台 | macOS，3D Slicer **5.13.0-2026-10-22**；验证范围为功能与持久化 |
 | 后台 Python | **3.12.12**，由 [mise](https://mise.jdx.dev/) 固定版本 |
 | 磁盘与网络 | 首次下载约 **273 MB 模型权重**；另需 Slicer、依赖及标注数据空间。准备完成后可离线使用 |
-| 输入 | 扩展名 `.dcm` 的单帧 CR/DX 灰度 DICOM，支持递归扫描子目录 |
+| 输入 | 单帧 CR/DX 灰度 DICOM，支持 `.dcm`、`.dicom` 和无扩展名文件，可递归读取子目录及其中的 ZIP |
 | 标准片 | 外部文件夹中的单帧灰度 DICOM，支持 OT 等类型；不随软件分发 |
 | 录音 | 系统默认麦克风、音频输出及麦克风访问许可 |
 | Windows | 安装门槛为 **Windows 10 1903（内部版本 18362）及以上的 64 位系统**，包括 Windows 10 22H2 和 Windows 11；最低版本是依赖审查后的兼容目标，旧版 Windows 尚待实机验证。现有[安装检查](.github/workflows/windows-installer.yml)及[后台自动测试](.github/workflows/windows-x64.yml)运行在 Windows Server 2022，界面检查使用软件渲染；见[版本依据与验证范围](docs/usage.md#windows-版本依据与验证范围) |

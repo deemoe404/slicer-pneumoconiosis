@@ -33,7 +33,8 @@ def write_delivery_index(directory, snapshot):
 没有相应标注时，不生成对应附件文件夹。LabelMe PNG/JSON 由「导出 LabelMe」另行生成。
 
 与胸片对应：以各 reader-XX-images.csv 的 source_relative_path 为原片文件夹内的相对路径，
-校验原片 SHA-256 后，用 case_id 关联评分、空间标注和 JSON。对照表的 ./ 是路径前缀。
+如有 archive_member，读取该 ZIP 内对应条目（去掉表格添加的首个 ./）。
+校验解压得到的原片或独立原片的 SHA-256 后，用 case_id 关联评分、空间标注和 JSON。对照表的 ./ 是路径前缀。
 图像移动或更名后仍可通过 source_sha256 校验匹配；不要按文件排列顺序匹配。
 尺寸的单位和校准来源见记录的 image.measurement_scale；没有可靠物理尺度时使用 px。
 原片路径/文件名及录音可能包含身份信息，本包不自动脱敏。

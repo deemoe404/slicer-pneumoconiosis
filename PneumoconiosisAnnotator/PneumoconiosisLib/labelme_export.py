@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from .assets import atomic_bytes
+from .dicom_source import open_source
 from .core import atomic_write, shape_issue, validate_reader, validate_spatial
 from .geometry import circle_contour, circle_geometry
 from .references import read_reference
@@ -22,7 +23,8 @@ LABELME_VERSION = "7.9.1"
 
 def render_image(source, output):
     """Hash the bytes actually decoded, preserve stored raster order, and map to 8-bit."""
-    data = Path(source["file_path"]).read_bytes()
+    with open_source(source) as stream:
+        data = stream.read()
     if hashlib.sha256(data).hexdigest() != source["source_sha256"]:
         raise ValueError(source["case_id"] + "：原始胸片内容已变化，已停止导出。")
     presentation = read_reference(io.BytesIO(data))

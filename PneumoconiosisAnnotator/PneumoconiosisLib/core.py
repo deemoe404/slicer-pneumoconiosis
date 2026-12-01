@@ -10,11 +10,11 @@ import os
 import sqlite3
 import tempfile
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .assets import AssetStore, atomic_bytes
+from .dicom_source import file_sha256, scan_cases
 from .geometry import circle_issue, measure, measurement_scale
 
 GRADES = ("0/-", "0/0", "0/1", "1/0", "1/1", "1/2", "2/1", "2/2", "2/3", "3/2", "3/3", "3/+")
@@ -210,70 +210,6 @@ def completion_issues(zones, quality, spatial, partition, image, diagnosis=None)
     return issues
 
 
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def scan_cases(source):
-    """Index single-frame CR/DX images. Do not record patient names or identifiers."""
-    import pydicom
-    from .project import DEFAULT_PROJECT_NAME
-
-    source = Path(source).expanduser().resolve()
-    if not source.is_dir():
-        raise ValueError("请选择存在的 DICOM 目录。")
-    if any(part == "__MACOSX" or part.startswith("._") for part in source.parts):
-        raise ValueError("这是 Mac 压缩包的辅助目录，请选择存放胸片的目录或解压后的上层目录。")
-    paths = []
-    for directory, subdirectories, filenames in os.walk(source):
-        # Finder ZIP archives contain AppleDouble files and a parallel resource tree.
-        subdirectories[:] = sorted(name for name in subdirectories
-                                   if name not in ("__MACOSX", DEFAULT_PROJECT_NAME) and not name.startswith("._"))
-        paths.extend(Path(directory) / name for name in filenames
-                     if not name.startswith("._") and Path(name).suffix.lower() == ".dcm")
-    paths.sort()
-
-    def read(path):
-        try:
-            ds = pydicom.dcmread(path, stop_before_pixels=True)
-        except (OSError, pydicom.errors.InvalidDicomError):
-            return None
-        if str(ds.get("Modality", "")) not in ("DX", "CR") or int(ds.get("NumberOfFrames", 1)) != 1:
-            return None
-        if int(ds.get("SamplesPerPixel", 1)) != 1 or str(ds.get("PhotometricInterpretation", "")) not in ("MONOCHROME1", "MONOCHROME2"):
-            return None
-        if not all(ds.get(key) for key in ("SOPInstanceUID", "StudyInstanceUID", "SeriesInstanceUID", "Rows", "Columns")):
-            return None
-        sop = str(ds.SOPInstanceUID)
-        return {
-            "case_id": "CXR-" + hashlib.sha256(sop.encode()).hexdigest()[:16],
-            "file_path": str(path), "source_sha256": file_sha256(path),
-            "source_relative_path": path.relative_to(source).as_posix(),
-            "sop_uid": sop, "study_uid": str(ds.StudyInstanceUID), "series_uid": str(ds.SeriesInstanceUID),
-            "rows": int(ds.Rows), "columns": int(ds.Columns), "modality": str(ds.Modality),
-            "measurement_scale": measurement_scale(ds),
-            "orientation_known": bool(ds.get("ImageOrientationPatient")) and bool(ds.get("ViewPosition")),
-        }
-
-    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-        indexed = list(pool.map(read, paths))
-    unique = {}
-    for case in indexed:
-        if case is None:
-            continue
-        previous = unique.get(case["case_id"])
-        if previous and previous["source_sha256"] != case["source_sha256"]:
-            raise ValueError("发现相同图像标识但内容不同的文件，已停止导入，请先核对来源。")
-        unique[case["case_id"]] = case
-    if not unique:
-        raise ValueError("没有找到可用的单帧 CR/DX 灰度 DICOM（.dcm）图像。")
-    return sorted(unique.values(), key=lambda c: c["case_id"]), len(paths) - len(unique)
-
-
 class AnnotationStore:
     def __init__(self, directory):
         self.directory = Path(directory).expanduser().resolve()
@@ -459,9 +395,12 @@ class AnnotationStore:
                 if not metadata.get("source_relative_path"):
                     raise ValueError("缺少原片相对路径，请重新打开胸片目录后再导出。")
                 # ./ preserves the exact filename while preventing spreadsheet formulas.
-                images.append({"case_id": case_id,
-                               "source_relative_path": "./" + metadata["source_relative_path"],
-                               "source_sha256": metadata["source_sha256"]})
+                image = {"case_id": case_id,
+                         "source_relative_path": "./" + metadata["source_relative_path"],
+                         "source_sha256": metadata["source_sha256"]}
+                if "archive_member" in metadata:
+                    image["archive_member"] = "./" + metadata["archive_member"]
+                images.append(image)
             packages = []
             exported_at = utc_now()
             for reader in sorted(readers):
@@ -563,7 +502,10 @@ class AnnotationStore:
                                width=size.get("width", ""), spacing_source=size.get("source", ""))
                     spatial_writer.writerow({key: csv_safe(value) for key, value in row.items()})
         images_buffer = io.StringIO(newline="")
-        images_writer = csv.DictWriter(images_buffer, fieldnames=["case_id", "source_relative_path", "source_sha256"])
+        image_fields = ["case_id", "source_relative_path", "source_sha256"]
+        if any("archive_member" in image for image in images):
+            image_fields.append("archive_member")
+        images_writer = csv.DictWriter(images_buffer, fieldnames=image_fields)
         images_writer.writeheader()
         images_writer.writerows(images)
         atomic_write(json_path, json.dumps(package, ensure_ascii=False, indent=2, allow_nan=False))

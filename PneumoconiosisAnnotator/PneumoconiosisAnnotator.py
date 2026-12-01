@@ -16,8 +16,9 @@ ROOT = MODULE_DIR.parent
 READER_IDS = tuple(f"reader-{number:02d}" for number in range(1, 11))
 if str(MODULE_DIR) not in sys.path:
     sys.path.insert(0, str(MODULE_DIR))
+from PneumoconiosisLib.dicom_source import verified_dicom_path
 from PneumoconiosisLib.core import (
-    AnnotationStore, GRADES, ZONES, ZONE_NAMES, completion_issues, file_sha256, shape_issue, scan_cases,
+    AnnotationStore, GRADES, ZONES, ZONE_NAMES, completion_issues, shape_issue, scan_cases,
     validate_complete, validate_reader, validate_spatial,
 )
 from PneumoconiosisLib.markups import ImageMarkups, OPACITY_COLORS, REGION_TYPES
@@ -574,22 +575,24 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         return True
 
     def _loadVolume(self, case, projectDirectory=None):
+        with verified_dicom_path(case) as path:
+            return self._loadDicomFile(case, path, projectDirectory)
+
+    def _loadDicomFile(self, case, path, projectDirectory):
         from DICOMLib import DICOMUtils
         import ctk
         import numpy as np
         import pydicom
 
-        if file_sha256(case["file_path"]) != case["source_sha256"]:
-            raise ValueError("原始图像内容已变化，请重新核对数据。")
         previous_selection = slicer.app.applicationLogic().GetSelectionNode().GetActiveVolumeID()
         created = None
         try:
             with DICOMUtils.TemporaryDICOMDatabase(str((projectDirectory or self.store.directory) / "dicom-cache")) as db:
                 indexer = ctk.ctkDICOMIndexer()
-                indexer.addFile(db, case["file_path"], False)
+                indexer.addFile(db, path, False)
                 indexer.waitForImportFinished()
                 plugin = slicer.modules.dicomPlugins["DICOMScalarVolumePlugin"]()
-                loadables = plugin.examineForImport([[case["file_path"]]])
+                loadables = plugin.examineForImport([[path]])
                 if not loadables:
                     raise ValueError("Slicer 无法读取这张胸片。")
                 loadable = max(loadables, key=lambda x: x.confidence)
@@ -604,7 +607,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             # Use the same image-plane metric for native circles and saved measurements.
             created.SetSpacing(*case["measurement_scale"]["spacing"], created.GetSpacing()[2])
             # GDCM may already invert MONOCHROME1. Inspect pixels before selecting a display LUT.
-            ds = pydicom.dcmread(case["file_path"])
+            ds = pydicom.dcmread(path)
             display = created.GetDisplayNode()
             display.AutoWindowLevelOff()
             if str(ds.PhotometricInterpretation) == "MONOCHROME1":

@@ -1,5 +1,6 @@
 """Image fidelity, current-reader isolation and the real isolated export worker."""
 import copy
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 from PIL import Image
@@ -18,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "PneumoconiosisAnnotator"))
 from PneumoconiosisLib.core import AnnotationStore, empty_zones, scan_cases
 from PneumoconiosisLib.labelme_export import export_labelme, label_file, render_image
+from PneumoconiosisLib.dicom_source import verified_dicom_path
 from PneumoconiosisLib.geometry import measurement_scale
 from PneumoconiosisLib.runtime import worker_command
 
@@ -41,6 +44,76 @@ def write_image(path, **values):
         setattr(ds, key, value)
     ds.save_as(path, enforce_file_format=True)
     return pixels
+
+
+class MediaImportTests(unittest.TestCase):
+    def test_media_relocation_preserves_reading_and_export_pixels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "原片"
+            loose = source / "IMG00001"
+            other = source / "second.DICOM"
+            write_image(loose)
+            write_image(other)
+            cases, _ = scan_cases(source)
+            archived = next(case for case in cases if case["file_path"] == str(other.resolve()))
+            expected_png = root / "expected.png"
+            render_image(archived, expected_png)
+            store = AnnotationStore(root / "project")
+            self.addCleanup(store.close)
+            store.import_cases(cases)
+            store.save(archived["case_id"], "reader-01", empty_zones(), quality={"grade": 1})
+            member = "DICOM/IMG00002"
+            with ZipFile(source / "媒体.zip", "w", ZIP_DEFLATED) as archive:
+                archive.write(loose, "DICOM/IMG00001")
+                archive.write(other, member)
+                archive.writestr("DICOMDIR", b"Index")
+                archive.writestr("__MACOSX/._IMG00002", b"metadata")
+            other.unlink()
+            source = source.rename(root / "已搬移")
+            imported, _ = scan_cases(source)
+            self.assertEqual([c["case_id"] for c in imported], [c["case_id"] for c in cases])
+            self.assertEqual(sum("archive_member" in c for c in imported), 1)
+            record = next(c for c in imported if "archive_member" in c)
+            self.assertEqual(record["source_sha256"], archived["source_sha256"])
+            with verified_dicom_path(record) as filename:
+                self.assertEqual(hashlib.sha256(Path(filename).read_bytes()).hexdigest(), record["source_sha256"])
+            self.assertFalse(Path(filename).exists())
+            store.import_cases(imported)
+            self.assertEqual(store.get(record["case_id"], "reader-01")["quality"]["grade"], 1)
+            case_ids = [c["case_id"] for c in imported]
+            bundle = store.export(root / "bundle", case_ids)
+            with (bundle / "reader-01/reader-01-images.csv").open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            row = next(row for row in rows if row["archive_member"])
+            with ZipFile(source / row["source_relative_path"]) as archive:
+                self.assertEqual(hashlib.sha256(archive.read(row["archive_member"][2:])).hexdigest(), row["source_sha256"])
+            result = export_labelme(root / "labelme", store.export_snapshot(case_ids))
+            image = Path(result["directory"]) / "reader-01" / (record["case_id"] + ".png")
+            self.assertEqual(image.read_bytes(), expected_png.read_bytes())
+
+    def test_conflicting_or_changed_archived_content_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            image = source / "IMG"
+            write_image(image)
+            original = image.read_bytes()
+            container = source / "media.zip"
+            def write_member(data):
+                with ZipFile(container, "w", ZIP_DEFLATED) as archive:
+                    archive.writestr("DICOM/IMG", data)
+            write_member(original)
+            image.unlink()
+            case = scan_cases(source)[0][0]
+            write_member(original[:-1] + bytes([original[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "已变化"):
+                with verified_dicom_path(case):
+                    self.fail("changed member was exposed")
+            with self.assertRaisesRegex(ValueError, "已变化"):
+                render_image(case, source / "invalid.png")
+            image.write_bytes(original)
+            with self.assertRaisesRegex(ValueError, "内容不同"):
+                scan_cases(source)
 
 
 class LabelmeTests(unittest.TestCase):
