@@ -354,6 +354,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
 
     def enter(self):
         self.entered = True
+        if self.welcome is not None and not self.welcome.isWindow() and self.store is None:
+            self.welcome.show()
         self.rightLungDock.show()
         self.viewerToolbar.applyInterface()
         probe = getattr(slicer.modules, "DataProbeInstance", None)
@@ -365,6 +367,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         red.sliceView().setBackgroundColor(qt.QColor("#15191f"))
 
     def exit(self):
+        if self.welcome is not None and not self.welcome.isWindow():
+            self.welcome.hide()
         self.rightLungDock.hide()
         self.prepareLeave()
         self.entered = False
@@ -414,18 +418,27 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
 
     def showWelcome(self):
         if self.welcome is None:
-            dialog = qt.QDialog(slicer.util.mainWindow())
-            dialog.setObjectName("PneumoWelcomeDialog")
-            dialog.setWindowTitle("欢迎使用尘肺胸片标注")
-            dialog.setWindowModality(qt.Qt.WindowModal)
-            dialog.setMinimumWidth(440)
-            layout = qt.QVBoxLayout(dialog)
+            if sys.platform == "darwin":
+                # Keep the startup action in the workbench. Opening a Cocoa sheet
+                # here disables its parent while Qt is still activating the window.
+                panel = qt.QFrame()
+                panel.setAccessibleName("欢迎使用尘肺胸片标注")
+                panel.setStyleSheet("QFrame#PneumoWelcomeDialog {background:palette(window); border-radius:4px;}")
+                self.viewerToolbar.frame.layout().addWidget(panel)
+            else:
+                panel = qt.QDialog(slicer.util.mainWindow())
+                panel.setWindowTitle("欢迎使用尘肺胸片标注")
+                panel.setWindowModality(qt.Qt.WindowModal)
+                panel.setMinimumWidth(440)
+            panel.setObjectName("PneumoWelcomeDialog")
+            layout = qt.QVBoxLayout(panel)
             layout.setContentsMargins(28, 24, 28, 24)
             layout.setSpacing(14)
             title = qt.QLabel("尘肺胸片标注")
             title.setStyleSheet("font-size:23px; font-weight:600;")
             layout.addWidget(title)
             hint = qt.QLabel("标注进度保存在所选文件夹的「阅片标注」子文件夹。\n下次选择同一文件夹即可继续。")
+            hint.setWordWrap(True)
             layout.addWidget(hint)
             self.welcomeError = qt.QLabel()
             self.welcomeError.setWordWrap(True)
@@ -437,9 +450,10 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self.welcomeButton.setMinimumHeight(44)
             self.welcomeButton.connect("clicked()", self.chooseDirectory)
             layout.addWidget(self.welcomeButton)
-            self.welcome = dialog
+            self.welcome = panel
         self.welcomeError.hide()
         self.welcome.show()
+        self.welcomeButton.setFocus()
 
     def pickSource(self, parent):
         initial = self.sourceDirectory or qt.QStandardPaths.writableLocation(qt.QStandardPaths.DocumentsLocation)
@@ -447,12 +461,13 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
 
     def chooseDirectory(self):
         welcome = self.welcome if self.welcome and self.welcome.isVisible() else None
-        directory = self.pickSource(welcome or slicer.util.mainWindow())
+        parent = welcome.window() if welcome else slicer.util.mainWindow()
+        directory = self.pickSource(parent)
         if not directory:
             return
         try:
             if self.openDirectory(directory):
-                if welcome:
+                if welcome and welcome.isWindow():
                     welcome.accept()
                 return
             message = self.saveLabel.text
@@ -568,6 +583,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self.caseCombo.addItem(f"病例 {case_index + 1:03d} · {case['case_id'][-6:]}")
         self.updating = False
         self.displayCase(index, record, new_volume)
+        if self.welcome is not None and not self.welcome.isWindow():
+            self.welcome.hide()
         self.updateControls()
         self.progressLabel.setToolTip(f"扫描时跳过 {skipped} 个非目标或重复文件。" if skipped else "")
         self.references.restore_once()

@@ -154,11 +154,15 @@ def run():
               "welcome opens with project recovery available from the workbench")
         if PHASE == "create":
             w.welcome.grab().save(str(OUT / "welcome.png"))
+            if sys.platform == "darwin":
+                check(not w.welcome.isWindow() and slicer.app.activeModalWidget() is None
+                      and w.welcomeButton.window() == window, "macOS starts with an interactive main window")
             picker(w.welcomeButton.click, "PneumoCaseDirectoryDialog")
             check(w.welcome.isVisible() and not project.exists(), "cancel keeps welcome open without creating a project")
-            w.welcome.reject()
-            check(w.headerWidget.isVisible() and w.store is None, "closing welcome leaves the workbench available")
-            w.showWelcome()
+            if sys.platform != "darwin":
+                w.welcome.reject()
+                check(w.headerWidget.isVisible() and w.store is None, "closing welcome leaves the workbench available")
+                w.showWelcome()
         if os.environ.get("PNEUMO_TEST_PICKED_SOURCE"):
             # Test the selected-folder callback independently of OS accessibility permission.
             pick_source = w.pickSource
