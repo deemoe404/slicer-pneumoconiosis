@@ -14,6 +14,16 @@ def set_background(volume, name="Red"):
     composite.SetLabelVolumeID(None)
 
 
+def image_zoom(view, volume):
+    """Magnification relative to containing the whole radiograph in this viewport."""
+    width, height, _ = view.mrmlSliceNode().GetFieldOfView()
+    if width <= 0 or height <= 0:
+        return None
+    size = [0.0] * 3
+    view.sliceLogic().GetVolumeSliceDimensions(volume, size, [0.0] * 3)
+    return max(size[0] / width, size[1] / height) or None
+
+
 def orient_image(volume, name="Red"):
     """Stored columns run left-to-right and stored rows top-to-bottom."""
     matrix = vtk.vtkMatrix4x4()

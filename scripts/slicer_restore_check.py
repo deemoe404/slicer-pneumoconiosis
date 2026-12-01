@@ -1,5 +1,6 @@
 """A new Slicer process reopens the integration project's autosaved records."""
 import json
+import math
 import traceback
 from pathlib import Path
 
@@ -41,6 +42,7 @@ try:
     assert w.volume.GetDisplayNode().GetColorNode() is not None
     result["checks"].append("view preserves stored raster orientation and has a valid grayscale LUT")
     red = slicer.app.layoutManager().sliceWidget("Red")
+    w.fitImage()
     fov = red.mrmlSliceNode().GetFieldOfView()[0]
     offset = red.sliceLogic().GetSliceOffset()
     wheel = qt.QWheelEvent(qt.QPointF(100, 100), qt.QPointF(100, 100), qt.QPoint(0, 0), qt.QPoint(0, 120), qt.Qt.NoButton, qt.Qt.NoModifier, qt.Qt.NoScrollPhase, False)
@@ -48,6 +50,16 @@ try:
     assert red.mrmlSliceNode().GetFieldOfView()[0] < fov
     assert abs(red.sliceLogic().GetSliceOffset() - offset) < 1e-6
     result["checks"].append("real Qt wheel event zooms the radiograph without moving out of its plane")
+    zoom = fov / red.mrmlSliceNode().GetFieldOfView()[0]
+    w.previousButton.click()
+    assert w.currentIndex == 1
+    switched_fov = red.mrmlSliceNode().GetFieldOfView()[0]
+    w.fitImage()
+    assert math.isclose(red.mrmlSliceNode().GetFieldOfView()[0] / switched_fov, zoom, rel_tol=1e-6)
+    w.nextButton.click()
+    assert w.currentIndex == 2
+    assert math.isclose(red.mrmlSliceNode().GetFieldOfView()[0], fov, rel_tol=1e-6)
+    result["checks"].append("case navigation carries the wheel zoom and an explicit fit across previously viewed radiographs")
     result["success"] = True
 except Exception:
     result["success"] = False

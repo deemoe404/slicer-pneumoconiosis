@@ -27,7 +27,7 @@ from PneumoconiosisLib.core import OPACITY_TYPES, validate_quality
 from PneumoconiosisLib.partition import validate_partition
 from PneumoconiosisLib.grade_slider import GradeRuler, GradeSlider
 from PneumoconiosisLib.viewer_toolbar import ViewerToolbar
-from PneumoconiosisLib.image_view import orient_image, remove_volume, set_background
+from PneumoconiosisLib.image_view import image_zoom, orient_image, remove_volume, set_background
 from PneumoconiosisLib.reference_view import ReferenceView, VIEW_NAME as REFERENCE_VIEW
 from PneumoconiosisLib.runtime import data_directory
 from PneumoconiosisLib.labelme_export_view import LabelmeExport
@@ -648,23 +648,27 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         if not self.prepareLeave():
             self._resetCombo()
             return False
+        view = slicer.app.layoutManager().sliceWidget("Red")
+        zoom = image_zoom(view, self.volume)
         try:
             record = self.store.get(self.cases[index]["case_id"], self.currentReader)
             new_volume = self._loadVolume(self.cases[index])
         except Exception as exc:
+            # The DICOM plugin can refit the view before reporting a load failure.
+            self._restoreDisplay(self.currentRecord.get("display", {}))
             self._resetCombo()
             self.showError("读取失败：" + str(exc))
             return False
-        return self.displayCase(index, record, new_volume)
+        return self.displayCase(index, record, new_volume, zoom=zoom)
 
-    def displayCase(self, index, record, new_volume):
+    def displayCase(self, index, record, new_volume, *, zoom=None):
         old_volume = self.volume
         self.volume = new_volume
         self.currentIndex = index
         self.currentRecord = record
         set_background(new_volume)
         self._orientImage()
-        self._restoreDisplay(self.currentRecord.get("display", {}))
+        self._restoreDisplay(self.currentRecord.get("display", {}), zoom=zoom)
         self._restoreSpatial()
         remove_volume(old_volume)
         self._populate()
@@ -821,8 +825,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         return {"window": display.GetWindow(), "level": display.GetLevel(), "color": display.GetColorNodeID(),
                 "field_of_view": list(node.GetFieldOfView()), "origin": list(node.GetXYZOrigin())}
 
-    def _restoreDisplay(self, state):
-        if not state:
+    def _restoreDisplay(self, state, *, zoom=None):
+        if not state and zoom is None:
             return
         display = self.volume.GetDisplayNode()
         if all(math.isfinite(float(state.get(k, float("nan")))) for k in ("window", "level")):
@@ -830,8 +834,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             display.SetWindowLevel(float(state["window"]), float(state["level"]))
         if state.get("color") and slicer.mrmlScene.GetNodeByID(state["color"]):
             display.SetAndObserveColorNodeID(state["color"])
-        node = slicer.app.layoutManager().sliceWidget("Red").mrmlSliceNode()
-        if len(state.get("field_of_view", [])) == 3:
+        view = slicer.app.layoutManager().sliceWidget("Red")
+        node = view.mrmlSliceNode()
+        if zoom is not None:
+            current_zoom = image_zoom(view, self.volume)
+            if current_zoom is not None:
+                width, height, depth = node.GetFieldOfView()
+                scale = current_zoom / zoom
+                node.SetFieldOfView(width * scale, height * scale, depth)
+        elif len(state.get("field_of_view", [])) == 3:
             node.SetFieldOfView(*state["field_of_view"])
         if len(state.get("origin", [])) == 3:
             node.SetXYZOrigin(*state["origin"])
