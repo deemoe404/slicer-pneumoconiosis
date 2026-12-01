@@ -1,4 +1,5 @@
 """Image fidelity, current-reader isolation and the real isolated export worker."""
+from contextlib import closing
 import copy
 import csv
 import hashlib
@@ -48,7 +49,10 @@ def write_image(path, **values):
 
 class MediaImportTests(unittest.TestCase):
     def test_media_relocation_preserves_reading_and_export_pixels(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            closing(AnnotationStore(Path(directory) / "project")) as store,
+        ):
             root = Path(directory)
             source = root / "原片"
             loose = source / "IMG00001"
@@ -59,8 +63,6 @@ class MediaImportTests(unittest.TestCase):
             archived = next(case for case in cases if case["file_path"] == str(other.resolve()))
             expected_png = root / "expected.png"
             render_image(archived, expected_png)
-            store = AnnotationStore(root / "project")
-            self.addCleanup(store.close)
             store.import_cases(cases)
             store.save(archived["case_id"], "reader-01", empty_zones(), quality={"grade": 1})
             member = "DICOM/IMG00002"
