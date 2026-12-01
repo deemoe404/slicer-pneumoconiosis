@@ -83,20 +83,42 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(saved["audio"], [])
         self.assertNotIn("note", saved)
 
-    def test_large_opacity_is_a_distinct_exportable_reading(self):
+    def test_large_opacity_and_grade_are_independent(self):
         zones = empty_zones()
-        zones["LU"] = {"state": "large_opacity", "grade": None}
+        zones["LU"]["large_opacity"] = True
         self.store.save("CXR-0", "a", zones)
         folder = self.store.export(self.directory / "exports", ["CXR-0"]) / "a"
         record = json.loads((folder / "a.json").read_text())["records"][0]
-        self.assertEqual((record["schema_version"], record["reading_state"], record["zones"]), (8, "draft", zones))
-        with (folder / "a.csv").open(encoding="utf-8-sig") as stream:
-            row = next(row for row in csv.DictReader(stream) if row["zone"] == "LU")
-        self.assertEqual((row["state"], row["profusion_code"]), ("large_opacity", ""))
-        zones.update({z: {"state": "not_scorable", "grade": None} for z in ZONES if z != "LU"})
+        self.assertEqual((record["schema_version"], record["reading_state"], record["zones"]), (9, "draft", zones))
+        zones.update({z: {"state": "scored", "grade": "1/2"} for z in ZONES if z != "LU"})
         validate_complete(zones)
+        zones["LU"].update(state="scored", grade="0/0")
         self.store.save("CXR-0", "a", zones, "complete", quality={"grade": 1}, diagnosis={"stage": "未明确"})
+        folder = self.store.export(self.directory / "exports", ["CXR-0"]) / "a"
+        with (folder / "a.csv").open(encoding="utf-8-sig") as stream:
+            rows = {row["zone"]: row for row in csv.DictReader(stream)}
+        self.assertEqual((rows["LU"]["profusion_code"], rows["LU"]["large_opacity"]), (GRADE_CODES["0/0"], "1"))
+        self.assertEqual(rows["RU"]["large_opacity"], "0")
+        del zones["LU"]["large_opacity"]
+        self.store.save("CXR-0", "a", zones)
         self.assertEqual(self.store.get("CXR-0", "a")["zones"], zones)
+
+    def test_old_exclusive_large_opacity_reopens_as_checked_without_a_grade(self):
+        record = self.store.save("CXR-0", "a", empty_zones())
+        record["schema_version"] = 8
+        record["zones"]["RU"] = {"state": "large_opacity", "grade": None}
+        record["zones"]["LU"] = {"state": "not_scorable", "grade": None}
+        old_payload = json.dumps(record)
+        with self.store.connection:
+            self.store.connection.execute("UPDATE annotations SET payload_json=?", (old_payload,))
+            self.store.connection.execute("UPDATE revisions SET payload_json=?", (old_payload,))
+        bundle = self.store.export(self.directory / "exports", ["CXR-0"]) / "a" / "a.json"
+        package = json.loads(bundle.read_text())
+        current = package["records"][0]
+        self.assertEqual(current["zones"]["RU"], {"state": "unread", "grade": None, "large_opacity": True})
+        self.assertEqual(current["zones"]["LU"], record["zones"]["LU"])
+        self.assertEqual(current["schema_version"], 9)
+        self.assertEqual(package["history"][0]["annotation"], record)
 
     def test_readers_and_cases_remain_independent(self):
         zones = empty_zones()

@@ -46,10 +46,15 @@ def empty_zones():
     return {zone: {"state": "unread", "grade": None} for zone in ZONES}
 
 
+def zone_is_assessed(zone):
+    # Historical records may use the exclusive large_opacity state.
+    return zone["state"] in ("scored", "not_scorable", "large_opacity") or zone.get("large_opacity", False)
+
+
 def has_reading_activity(record):
     """Ignore navigation/display saves and unreviewed machine-only partitions."""
     quality = record.get("quality") or {}
-    return (any(zone["state"] in ("scored", "large_opacity", "not_scorable") for zone in record["zones"].values())
+    return (any(zone_is_assessed(zone) for zone in record["zones"].values())
             or any((record.get("diagnosis") or {}).values()) or bool(quality.get("defects"))
             or quality.get("grade") is not None or bool(quality.get("reason", "").strip())
             or bool(record.get("spatial_annotations")) or bool(record.get("audio"))
@@ -70,17 +75,24 @@ def validate_zones(zones):
     for zone in ZONES:
         value = zones[zone]
         state, grade = value.get("state"), value.get("grade")
-        if state not in ("unread", "scored", "large_opacity", "not_scorable"):
+        large_opacity = value.get("large_opacity", False)
+        if not isinstance(large_opacity, bool):
+            raise ValueError("大阴影标记必须为布尔值。")
+        if state == "large_opacity":
+            state, large_opacity = "unread", True
+        if state not in ("unread", "scored", "not_scorable"):
             raise ValueError("无效的区域评价状态。")
         if (state == "scored" and grade not in GRADES) or (state != "scored" and grade is not None):
             raise ValueError("仅评分状态可填写密集度，请选择标准 12 小级之一。")
         normalized[zone] = {"state": state, "grade": grade}
+        if large_opacity:
+            normalized[zone]["large_opacity"] = True
     return normalized
 
 
 def validate_complete(zones):
     zones = validate_zones(zones)
-    unread = [ZONE_NAMES[z] for z in ZONES if zones[z]["state"] == "unread"]
+    unread = [ZONE_NAMES[z] for z in ZONES if not zone_is_assessed(zones[z])]
     if unread:
         raise ValueError("尚未评价：" + "、".join(unread))
 
@@ -293,6 +305,9 @@ class AnnotationStore:
         row = self.connection.execute("SELECT payload_json, updated_at FROM annotations WHERE case_id=? AND reader_id=?", (case_id, reader)).fetchone()
         if row:
             value = json.loads(row[0])
+            if value.get("schema_version") == 8:
+                value["zones"] = validate_zones(value["zones"])
+                value["schema_version"] = 9
             if any(s["kind"] not in ("circle", "polygon", "opacity_point") for s in value.get("spatial_annotations", [])):
                 raise ValueError("此病例含不支持的旧版标注，无法当作圆形读取。请使用独立的新标注项目；旧数据仍保留。")
             value.setdefault("spatial_annotations", [])
@@ -334,7 +349,7 @@ class AnnotationStore:
                 raise ValueError("分区不对应当前原始胸片，已停止保存。")
             if partition["state"] == "confirmed" and partition.get("confirmed_by") != reader:
                 raise ValueError("分区确认不属于当前读者，请由当前读者重新确认。")
-        record_version = 8 if any(z["state"] == "large_opacity" for z in zones.values()) else 7
+        record_version = 9 if any(z.get("large_opacity") for z in zones.values()) else 7
         payload = {"schema_version": record_version, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
                    "zones": zones, "status": status, "display": display or {},
                    "diagnosis": diagnosis, "image": image, "spatial_annotations": spatial, "quality": quality,
@@ -495,7 +510,7 @@ class AnnotationStore:
         buffer = io.StringIO(newline="")
         fields = ["case_id", "reader_id", "status", "standard", "quality_grade", "quality_name", "quality_reason", "quality_defects", "diagnosis_stage", "diagnosis_note",
                   "zone", "zone_name", "state", "profusion_code", "major_category", "alternative_category",
-                  "partition_state", "audio_count", "audio_paths", "updated_at"]
+                  "partition_state", "audio_count", "audio_paths", "updated_at", "large_opacity"]
         writer = csv.DictWriter(buffer, fieldnames=fields)
         writer.writeheader()
         for record in records:
@@ -509,6 +524,7 @@ class AnnotationStore:
                        "quality_defects": "|".join(record["quality"].get("defects", [])),
                        "diagnosis_stage": record["diagnosis"]["stage"] or "", "diagnosis_note": record["diagnosis"]["note"],
                        "zone": zone, "zone_name": ZONE_NAMES[zone], "state": value["state"],
+                       "large_opacity": int(value.get("large_opacity", False)),
                        "profusion_code": GRADE_CODES.get(grade, ""), "major_category": parts[0],
                        "alternative_category": parts[1], "updated_at": record["updated_at"] or "",
                        "partition_state": record["partition"]["state"] if record["partition"] else "not_generated",

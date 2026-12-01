@@ -97,14 +97,15 @@
 | `LM` | 患者左中 | 5 |
 | `LL` | 患者左下 | 6 |
 
-每区包含 `state` 和 `grade`：
+每区的 `state` 和 `grade` 表示小阴影密集度。独立字段 `large_opacity: true` 表示已勾选大阴影，字段缺省表示未勾选。含勾选项的当前记录使用载荷版本 9。
 
 | `state` | `grade` | 完成条件 |
 | --- | --- | --- |
-| `unread` | `null` | 未评价，不满足 |
+| `unread` | `null` | 未评密集度，仅在勾选大阴影时满足 |
 | `scored` | 12 小级之一 | 已评价，满足 |
-| `large_opacity` | `null` | 已标记大阴影，满足。含此状态的记录使用载荷版本 8 |
 | `not_scorable` | `null` | 旧版记录中已判定不可评，满足 |
+
+版本 8 中的 `state="large_opacity"` 在读取当前记录时对应密集度未评且勾选大阴影。历史修订保留原格式。
 
 12 小级及 CSV 编码如下；应按此顺序处理，不能按字符串字典序排序：
 
@@ -188,10 +189,10 @@ JSON 保留 `0/1` 等原始字符串；CSV 使用 `P0_1`，防止表格软件转
 ```text
 case_id,reader_id,status,standard,quality_grade,quality_name,quality_reason,quality_defects,diagnosis_stage,diagnosis_note,
 zone,zone_name,state,profusion_code,major_category,alternative_category,
-partition_state,audio_count,audio_paths,updated_at
+partition_state,audio_count,audio_paths,updated_at,large_opacity
 ```
 
-质量、病例状态、分区状态及录音索引在该病例的六行中重复。`major_category`、`alternative_category` 表示小级斜线前后的分量；末端可能为 `-` 或 `+`，CSV 保护会为这些符号加前导单引号，不应强转为整数。需要精确原始分量时，从 JSON 的 `grade` 拆分。未评、大阴影和旧版不可评的三个密集度列为空，区别由 `state` 决定。无分区时 `partition_state=not_generated`；多段录音的相对路径在 `audio_paths` 中用 `|` 分隔。
+质量、病例状态、分区状态及录音索引在该病例的六行中重复。`major_category`、`alternative_category` 表示小级斜线前后的分量；末端可能为 `-` 或 `+`，CSV 保护会为这些符号加前导单引号，不应强转为整数。需要精确原始分量时，从 JSON 的 `grade` 拆分。未评密集度和旧版不可评的三个密集度列为空。独立列 `large_opacity` 取 1（勾选）或 0（未勾选），可与任一密集度评分同时出现。无分区时 `partition_state=not_generated`；多段录音的相对路径在 `audio_paths` 中用 `|` 分隔。
 
 空间 CSV 的列顺序为：
 
@@ -235,7 +236,7 @@ if data["schema_version"] != 7:
     raise ValueError("不支持的导出封装版本")
 
 for record in data["records"]:
-    if record["schema_version"] not in (6, 7, 8):
+    if record["schema_version"] not in (6, 7, 8, 9):
         raise ValueError("不支持的记录版本")
     print(record["case_id"], record["quality"]["grade"], record["zones"]["RU"])
     if record["partition"] is not None:

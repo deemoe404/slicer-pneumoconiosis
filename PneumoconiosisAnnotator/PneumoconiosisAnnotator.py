@@ -19,7 +19,7 @@ if str(MODULE_DIR) not in sys.path:
 from PneumoconiosisLib.dicom_source import verified_dicom_path
 from PneumoconiosisLib.core import (
     AnnotationStore, GRADES, ZONES, ZONE_NAMES, completion_issues, shape_issue, scan_cases,
-    validate_complete, validate_reader, validate_spatial,
+    validate_complete, validate_reader, validate_spatial, zone_is_assessed,
 )
 from PneumoconiosisLib.markups import ImageMarkups, OPACITY_COLORS, REGION_TYPES
 from PneumoconiosisLib.features import CaseFeatures
@@ -499,6 +499,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.caseCombo.clear()
         for control in self.gradeSliders.values():
             control.set_value("unread")
+            control.largeOpacityCheck.setChecked(False)
         self.features.restore_reading({}, {})
         self.updating = False
 
@@ -688,6 +689,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             value = self.currentRecord["zones"][zone]
             token = value["grade"] if value["state"] == "scored" else value["state"]
             control.set_value(token)
+            control.largeOpacityCheck.setChecked(value.get("large_opacity", False))
         self.caseCombo.setCurrentIndex(self.currentIndex)
         self.updating = False
         self.dirty = False
@@ -698,6 +700,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         for zone, control in self.gradeSliders.items():
             token = control.value
             values[zone] = {"state": "scored" if token in GRADES else token, "grade": token if token in GRADES else None}
+            if control.largeOpacityCheck.isChecked():
+                values[zone]["large_opacity"] = True
         return values
 
     def ratingChanged(self, *_):
@@ -924,7 +928,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 if area not in issues:
                     continue
                 if area == "ratings":
-                    target = next(control.slider for control in self.gradeSliders.values() if control.value == "unread")
+                    missing_zone = next(z for z, value in self._zonesFromUI().items() if not zone_is_assessed(value))
+                    target = self.gradeSliders[missing_zone].slider
                 elif area == "quality":
                     quality = self.features.quality()
                     if quality["grade"] is None:
@@ -1049,7 +1054,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             issue = issues.get(key)
             if key == "ratings":
                 side = "L" if widget == self.lungPanels["L"] else "R"
-                count = sum(zones[z]["state"] != "unread" for z in ZONES if z.startswith(side))
+                count = sum(zone_is_assessed(zones[z]) for z in ZONES if z.startswith(side))
                 issue = "请完成本侧三个肺区评分。" if active and count < 3 else None
             state = "missing" if issue else "ready" if active else "inactive"
             if widget.property("completionState") != state:
@@ -1064,7 +1069,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             widget.setToolTip(issue or ("此项可不填写。" if optional else "已满足完成条件。") if active else "请选择胸片目录。")
             widget.setAccessibleDescription(widget.toolTip)
         for zone, control in self.gradeSliders.items():
-            ready = zones[zone]["state"] != "unread"
+            ready = zone_is_assessed(zones[zone])
             control.set_completion_state(active, ready)
         state = "missing" if issues else "ready" if active else "inactive"
         if self.completeButton.property("completionState") != state:
@@ -1076,7 +1081,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         hint = "\n".join(issues.values()) if issues else "已满足完成条件，点击后保存并进入下一例。"
         missing = []
         if "ratings" in issues:
-            missing.extend(ZONE_NAMES[z] + "区" for z in ZONES if zones[z]["state"] == "unread")
+            missing.extend(ZONE_NAMES[z] + "区" for z in ZONES if not zone_is_assessed(zones[z]))
         names = {"quality": "整片质量", "diagnosis": "最终诊断", "partition": "肺野分区确认", "spatial": "小阴影标注", "audio": "语音备注"}
         missing.extend(name for key, name in names.items() if key in issues)
         self.missingLabel.setText("待完成：" + "、".join(missing))

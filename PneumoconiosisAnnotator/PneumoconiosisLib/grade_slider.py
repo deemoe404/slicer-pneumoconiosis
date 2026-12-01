@@ -112,19 +112,11 @@ class GradeSlider(qt.QWidget):
         self.valueLabel.setFixedSize(46, 24)
         self.valueLabel.setAlignment(qt.Qt.AlignCenter)
         layout.addWidget(self.valueLabel)
-        self.largeOpacityButton = qt.QToolButton()
-        self.largeOpacityButton.setText("大阴影")
-        self.largeOpacityButton.setCheckable(True)
-        self.largeOpacityButton.setAutoRaise(True)
-        self.largeOpacityButton.setToolTip(f"将{zone_name}肺区标记为大阴影，计入已评肺区。")
-        self.largeOpacityButton.setStyleSheet("""
-                QToolButton {color:#68788c; background:#f6f8fb; border:1px solid #ccd4de; border-radius:3px; padding:2px 4px;}
-                QToolButton:hover {background:#edf2f7; color:#334155;}
-                QToolButton:checked {background:#e8edf4; color:#3e536e;}
-                QToolButton:disabled {color:#b0bac7;}
-            """)
-        self.largeOpacityButton.connect("clicked()", lambda: self.choose_state("large_opacity"))
-        layout.addWidget(self.largeOpacityButton)
+        self.largeOpacityCheck = qt.QCheckBox("大阴影")
+        self.largeOpacityCheck.setAccessibleName(zone_name + "肺区大阴影")
+        self.largeOpacityCheck.setToolTip(f"单独标记{zone_name}肺区的大阴影，可同时记录小阴影密集度。")
+        self.largeOpacityCheck.connect("clicked(bool)", self.changed)
+        layout.addWidget(self.largeOpacityCheck)
         self.slider.connect("sliderMoved(int)", self.preview)
         self.slider.connect("valueChanged(int)", self.commit)
         self.slider.connect("sliderReleased()", lambda: self.commit(self.slider.sliderPosition))
@@ -169,13 +161,9 @@ class GradeSlider(qt.QWidget):
         try:
             self._value = value
             self.slider.setValue(GRADES.index(value) if value in GRADES else 0)
-            self.refresh()
+            self.show_value(self._value)
         finally:
             self.restoring = False
-
-    def refresh(self):
-        self.show_value(self._value)
-        self.largeOpacityButton.setChecked(self._value == "large_opacity")
 
     def show_value(self, value):
         self.selectionMark.setVisible(value in GRADES)
@@ -189,7 +177,7 @@ class GradeSlider(qt.QWidget):
             color, background = GROUP_COLORS[group], GROUP_BACKGROUNDS[group]
         else:
             color, background = ("#aa5555", "#fbefef") if value == "unread" else ("#68788c", "#edf1f5")
-        self.valueLabel.setText({"unread": "未评", "large_opacity": "大阴影", "not_scorable": "不可评"}.get(value, value))
+        self.valueLabel.setText({"unread": "未评", "not_scorable": "不可评"}.get(value, value))
         self.valueLabel.setStyleSheet(f"color:{color}; background:{background}; border:1px solid #ccd4de; border-radius:3px; font-weight:600;")
 
     def preview(self, position):
@@ -205,7 +193,7 @@ class GradeSlider(qt.QWidget):
             return
         value = GRADES[position]
         previous, self._value = self._value, value
-        self.refresh()
+        self.show_value(self._value)
         if value != previous:
             self.changed()
 

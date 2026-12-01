@@ -160,7 +160,7 @@ def run():
             check(control.slider.value == step and control.value == GRADES[step]
                   and w.store.get(w.cases[0]["case_id"], "reader-01")["zones"]["RU"]["grade"] == GRADES[step],
                   f"clicking the track jumps directly to grade {GRADES[step]} and saves it")
-        control.largeOpacityButton.click()
+        control.largeOpacityCheck.click()
         mouse(control.slider, qt.QEvent.MouseButtonPress, 0)
         mouse(control.slider, qt.QEvent.MouseMove, 11)
         check(control.value == "0/-" and control.valueLabel.text == "3/+", "dragging previews the exact grade without writing intermediate ratings")
@@ -199,10 +199,10 @@ def run():
         for i, zone in enumerate(ZONES):
             rate(w, zone, GRADES[i + 6])
         second_zones = w._zonesFromUI()
-        w.gradeSliders["LL"].largeOpacityButton.click()
-        check(w._zonesFromUI()["LL"]["state"] == "large_opacity"
+        w.gradeSliders["LL"].largeOpacityCheck.click()
+        check(w._zonesFromUI()["LL"] == dict(second_zones["LL"], large_opacity=True)
               and all(w._zonesFromUI()[zone] == second_zones[zone] for zone in ZONES if zone != "LL")
-              and w.store.get(w.cases[1]["case_id"], "reader-01")["zones"]["LL"]["state"] == "large_opacity",
+              and w.store.get(w.cases[1]["case_id"], "reader-01")["zones"]["LL"] == w._zonesFromUI()["LL"],
               "a zone can be marked as large opacity without changing another zone")
         rate(w, "LL", GRADES[-1])
         check(w.flushSave(), "all twelve small grades accepted in actual Slicer UI")
@@ -235,7 +235,7 @@ def run():
         w.features.stage.buttons["无尘肺"].click()
         for zone in ZONES:
             rate(w, zone, "0/0")
-        w.gradeSliders["RU"].largeOpacityButton.click()
+        w.gradeSliders["RU"].largeOpacityCheck.click()
         check(w.gradeSliders["RU"].property("completionState") == "ready" and w.ratingsWidget.property("completionState") == "ready",
               "marking a large opacity immediately turns the lung zone and rating group green")
         check(not w.features.audio and w.completeButton.property("completionState") == "ready",
@@ -254,7 +254,8 @@ def run():
               "CSV and JSON omit the removed text-note field")
         exported_grades = {z["grade"] for r in package["records"] for z in r["zones"].values() if z["grade"]}
         check(exported_grades == set(GRADES), "all twelve grades export losslessly")
-        check(package["records"][2]["zones"]["RU"] == {"state": "large_opacity", "grade": None}, "large opacity exports as null, never zero")
+        check(package["records"][2]["zones"]["RU"] == {"state": "scored", "grade": "0/0", "large_opacity": True},
+              "large opacity exports independently alongside the recorded grade")
         # Return to an unread case for a clean UI preview without invented clinical grades.
         w.readerCombo.setCurrentIndex(w.readerCombo.findData("reader-03"))
         w.changeReader()
@@ -270,7 +271,7 @@ def run():
         # Representative UI preview stays in this isolated QA project.
         for zone, grade in zip(ZONES[:4], ("0/1", "1/2", "2/2", "3/+")):
             rate(w, zone, grade)
-        w.gradeSliders["LL"].largeOpacityButton.click()
+        w.gradeSliders["LL"].largeOpacityCheck.click()
         events(.1)
         check(w.ratingsWidget.grab().save(str(OUT / "slider-scored-preview.png")), "capture grouped ratings and explicit unread/large-opacity states")
         REPORT["success"] = True
