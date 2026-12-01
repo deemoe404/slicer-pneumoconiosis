@@ -21,9 +21,9 @@ from PneumoconiosisLib.core import (
     AnnotationStore, GRADES, ZONES, ZONE_NAMES, completion_issues, repaired_polygon, shape_issue, scan_cases,
     validate_complete, validate_reader, validate_spatial, zone_is_assessed,
 )
-from PneumoconiosisLib.markups import ImageMarkups, OPACITY_COLORS, REGION_TYPES
+from PneumoconiosisLib.markups import ImageMarkups, MARKUP_COLORS, REGION_TYPES
 from PneumoconiosisLib.features import CaseFeatures
-from PneumoconiosisLib.core import OPACITY_TYPES, validate_quality
+from PneumoconiosisLib.core import POINT_KIND_BY_LABEL, validate_quality
 from PneumoconiosisLib.partition import validate_partition
 from PneumoconiosisLib.grade_slider import GradeRuler, GradeSlider
 from PneumoconiosisLib.viewer_toolbar import ViewerToolbar
@@ -32,7 +32,7 @@ from PneumoconiosisLib.reference_view import ReferenceView, VIEW_NAME as REFEREN
 from PneumoconiosisLib.runtime import data_directory
 from PneumoconiosisLib.labelme_export_view import LabelmeExport
 from PneumoconiosisLib.busy import BusyOverlay, blocking
-from PneumoconiosisLib.geometry import measure, measurement_text
+from PneumoconiosisLib.geometry import POINT_KINDS, measure, measurement_text
 from PneumoconiosisLib.project import DEFAULT_PROJECT_NAME, validate_project
 from PneumoconiosisLib.directory_picker import choose_directory
 
@@ -288,17 +288,17 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.rightLungDock.hide()
         self.layout.addWidget(self.features.partitionWidget)
 
-        spatial = qt.QGroupBox("小阴影标注")
+        spatial = qt.QGroupBox("小阴影与异物标注")
         self.spatialGroup = spatial
         spatial_layout = qt.QVBoxLayout(spatial)
         tools = qt.QGridLayout()
         for column in range(3):
             tools.setColumnStretch(column, 1)
         self.pointButtons = {}
-        for index, label in enumerate(OPACITY_TYPES):
+        for index, label in enumerate(POINT_KIND_BY_LABEL):
             button = qt.QToolButton()
             swatch = qt.QPixmap(10, 10)
-            swatch.fill(qt.QColor(OPACITY_COLORS[label]))
+            swatch.fill(qt.QColor(MARKUP_COLORS[label]))
             button.setIcon(qt.QIcon(swatch))
             button.setIconSize(swatch.size())
             button.setToolButtonStyle(qt.Qt.ToolButtonTextBesideIcon)
@@ -306,14 +306,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             button.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
             button.setCheckable(True)
             button.connect("clicked()", lambda label=label: self.markups.start_points(label))
-            tools.addWidget(button, index // 3, index % 3)
+            row, column = (0, 3) if label == "异物" else divmod(index, 3)
+            tools.addWidget(button, row, column)
             self.pointButtons[label] = button
         self.finishMarkupButton = qt.QPushButton("结束绘制")
         self.finishMarkupButton.connect("clicked()", self.finishOrContinueMarkup)
-        tools.addWidget(self.finishMarkupButton, 0, 3, 2, 1)
+        tools.addWidget(self.finishMarkupButton, 1, 3)
         spatial_layout.addLayout(tools)
         self.markupList = qt.QListWidget()
-        self.markupList.setAccessibleName("小阴影标注列表")
+        self.markupList.setAccessibleName("小阴影与异物标注列表")
         self.markupList.setSelectionMode(qt.QAbstractItemView.SingleSelection)
         self.markupList.setUniformItemSizes(True)
         self.markupList.setHorizontalScrollBarPolicy(qt.Qt.ScrollBarAlwaysOff)
@@ -327,8 +328,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.markupNameEdit.connect("textEdited(QString)", self.renameMarkup)
         selection.addWidget(self.markupNameEdit, 1)
         self.pointType = qt.QComboBox()
-        self.pointType.addItems(list(OPACITY_TYPES))
-        self.pointType.connect("currentIndexChanged(int)", lambda index: self.renameMarkup(OPACITY_TYPES[index]))
+        self.pointType.addItems(list(POINT_KIND_BY_LABEL))
+        self.pointType.connect("currentIndexChanged(int)", lambda index: self.renameMarkup(self.pointType.itemText(index)))
         selection.addWidget(self.pointType)
         self.repairMarkupButton = qt.QPushButton("修正小环")
         self.repairMarkupButton.setToolTip("去除选中轮廓的交叉小环，保留主轮廓。")
@@ -339,7 +340,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.deleteMarkupButton.connect("clicked()", self.deleteMarkup)
         selection.addWidget(self.deleteMarkupButton)
         spatial_layout.addLayout(selection)
-        self.spatialHint = qt.QLabel("p/q/r 单击落点。s/t/u 按住左键描边，松开即完成。")
+        self.spatialHint = qt.QLabel("p/q/r 和异物单击落点。s/t/u 按住左键描边，松开即完成。")
         self.spatialHint.setWordWrap(True)
         self.spatialHint.setStyleSheet("color:#7d8899; font-size:11px;")
         spatial_layout.addWidget(self.spatialHint)
@@ -773,7 +774,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 draft = record is not None and shape_issue(kind, record["points_ijk"])
                 suffix = " · 草稿" if draft else (" · 待放置" if count == 0 else "")
                 size = measurement_text(measure(kind, record["points_ijk"], self.cases[self.currentIndex])) if record and not draft else ""
-                text = {"circle": "圆形 · ", "polygon": "多边形 · ", "opacity_point": "点 · "}[kind] + node.GetName() + suffix + (" · " + size if size else "")
+                shape_name = {"circle": "圆形", "polygon": "多边形"}.get(kind, "点")
+                text = shape_name + " · " + node.GetName() + suffix + (" · " + size if size else "")
                 item = self.markupList.item(row)
                 item.setText(text)
                 item.setToolTip(draft or text)
@@ -791,7 +793,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             selected = self.markups.nodes.get(self.markups.selected_id)
             placing = bool(self.markups.placing_id or self.markups.point_type)
             active = self.volume is not None and self.currentRecord is not None
-            point = selected is not None and selected.GetAttribute("PneumoconiosisKind") == "opacity_point"
+            point = selected is not None and selected.GetAttribute("PneumoconiosisKind") in POINT_KINDS
             for label, button in self.pointButtons.items():
                 button.setEnabled(active)
                 button.setChecked(self.markups.point_type == label)
@@ -822,7 +824,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             elif selected_issue:
                 self.spatialHint.setText(selected_issue)
             else:
-                self.spatialHint.setText("p/q/r 单击落点。s/t/u 按住左键描边，松开即完成。")
+                self.spatialHint.setText("p/q/r 和异物单击落点。s/t/u 按住左键描边，松开即完成。")
         finally:
             self.spatialUpdating = False
         if hasattr(self, "viewerToolbar"):
@@ -1080,7 +1082,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             ("ratings", self.lungPanels["L"], "患者左肺", False),
             ("ratings", self.lungPanels["R"], "患者右肺", False),
             ("partition", self.features.partitionWidget, "肺野与六区", partition is None),
-            ("spatial", self.spatialGroup, "小阴影标注", not self.spatialState),
+            ("spatial", self.spatialGroup, "小阴影与异物标注", not self.spatialState),
         ):
             issue = issues.get(key)
             if key == "ratings":
@@ -1113,7 +1115,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         missing = []
         if "ratings" in issues:
             missing.extend(ZONE_NAMES[z] + "区" for z in ZONES if not zone_is_assessed(zones[z]))
-        names = {"quality": "整片质量", "diagnosis": "最终诊断", "partition": "肺野分区确认", "spatial": "小阴影标注", "audio": "语音备注"}
+        names = {"quality": "整片质量", "diagnosis": "最终诊断", "partition": "肺野分区确认", "spatial": "小阴影与异物标注", "audio": "语音备注"}
         missing.extend(name for key, name in names.items() if key in issues)
         self.missingLabel.setText("待完成：" + "、".join(missing))
         self.missingLabel.setVisible(bool(missing) and not self.saveError)

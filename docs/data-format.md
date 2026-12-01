@@ -97,7 +97,7 @@
 | `LM` | 患者左中 | 5 |
 | `LL` | 患者左下 | 6 |
 
-每区的 `state` 和 `grade` 表示小阴影密集度。独立字段 `large_opacity: true` 表示已勾选大阴影，字段缺省表示未勾选。含勾选项的当前记录使用载荷版本 9。
+每区的 `state` 和 `grade` 表示小阴影密集度。独立字段 `large_opacity: true` 表示已勾选大阴影，字段缺省表示未勾选。含勾选项的当前记录使用载荷版本 9，同时含异物点时使用版本 10。
 
 | `state` | `grade` | 完成条件 |
 | --- | --- | --- |
@@ -139,13 +139,15 @@ JSON 保留 `0/1` 等原始字符串；CSV 使用 `P0_1`，防止表格软件转
 | 字段 | 含义 |
 | --- | --- |
 | `id` | 稳定 UUID，不能用列表行号代替 |
-| `kind` | `opacity_point`、`circle` 或 `polygon` |
+| `kind` | `opacity_point`、`foreign_body_point`、`circle` 或 `polygon` |
 | `label` | 非空名称，最多 80 字 |
 | `state` | `ready` 或 `draft`，由几何有效性计算 |
-| `points_ijk` | 分类点仅有一个坐标；圆形为直径的两个端点；多边形为有序 `[i, j, k]` 顶点数组 |
-| `measurement` | 草稿和分类点为 null；有效轮廓包含方法、单位、间距来源和尺寸值 |
+| `points_ijk` | 小阴影点和异物点均只有一个坐标；圆形为直径的两个端点；多边形为有序 `[i, j, k]` 顶点数组 |
+| `measurement` | 草稿、小阴影点和异物点为 null；有效轮廓包含方法、单位、间距来源和尺寸值 |
 
 坐标为**原始存储图像的零基像素中心**：I 是列、J 是行、K 固定为 0。左上像素中心是 `[0, 0, 0]`，右下像素中心是 `[columns-1, rows-1, 0]`。允许小数，保存精度为小数点后六位；边界范围含半像素外缘，即 I 在 `[-0.5, columns-0.5]`、J 在 `[-0.5, rows-0.5]`。显示的缩放、平移和窗宽窗位不改变该坐标系统。
+
+含异物点的当前记录使用载荷版本 10。每个异物点单独保存为 `kind=foreign_body_point`、`label=异物`，与 `quality.defects` 中的同名选项分别记录。
 
 圆形由直径的两个不同端点定义，圆心为中点；只有一个端点或两端重合时为 draft。原生 ExtraMarkups Ring 使用 Circumferential 模式，第三个确定平面的点由程序生成并隐藏，不进入标注数据。多边形按顶点顺序保存，末点自动连首点，首点不重复写入；矩形也是多边形。至少三个不同顶点、无交叉 / 重叠边且面积非零时为 `ready`；几何不完整时可保存 `draft`，但阻止完成病例。鼠标移动预览点不属于顶点列表。
 
@@ -213,7 +215,7 @@ JSON schema_version=7。圆形 `kind=circle`，两个端点的 I/J 差分别乘�
 
 「导出 LabelMe」使用独立目录，不向普通研究导出包添加文件。根目录为 `YYYYMMDD-HHMMSS-ffffff`，读者子目录中的每张图像有一组同名 `<case_id>.png` 和 `<case_id>.json`，根目录另有 `export-report.json`。读者参与规则与普通导出相同；只转换当前记录，不转换修改历史。
 
-每图 JSON 的 LabelMe 字段为 `version`（兼容目标 `7.9.1`）、`flags`、`shapes`、`imagePath`、`imageData`、`imageHeight`、`imageWidth`。`imagePath` 是同目录 PNG 文件名，`imageData=null`。分类点导出为 `shape_type=point`，标签保留医生选定的 p/q/r/s/t/u。正方形像素上的圆形导出为 `shape_type=circle`，`points` 为圆心和圆周一点。非正方形像素上的物理圆在原图像素坐标中呈椭圆，导出为 `shape_type=polygon` 的 128 点轮廓，保持原始 PNG 尺寸和几何对应；额外保留 `source_kind=circle` 和直径两端 `source_points_ijk`。普通多边形导出为 `polygon` 并保留原顶点。每个形状均附 `measurement`。每个形状包含原标签 `label`、二维原图坐标 `points`、`group_id=null`、`flags={}`、`description=""` 和 `mask=null`。扩展字段 `case_id`、`reader_id` 与每形状 `annotation_id` 用于追溯；它们不是 LabelMe 的评分语义。
+每图 JSON 的 LabelMe 字段为 `version`（兼容目标 `7.9.1`）、`flags`、`shapes`、`imagePath`、`imageData`、`imageHeight`、`imageWidth`。`imagePath` 是同目录 PNG 文件名，`imageData=null`。分类点导出为 `shape_type=point`，标签保留医生选定的 p/q/r/s/t/u 或「异物」。正方形像素上的圆形导出为 `shape_type=circle`，`points` 为圆心和圆周一点。非正方形像素上的物理圆在原图像素坐标中呈椭圆，导出为 `shape_type=polygon` 的 128 点轮廓，保持原始 PNG 尺寸和几何对应；额外保留 `source_kind=circle` 和直径两端 `source_points_ijk`。普通多边形导出为 `polygon` 并保留原顶点。每个形状均附 `measurement`。每个形状包含原标签 `label`、二维原图坐标 `points`、`group_id=null`、`flags={}`、`description=""` 和 `mask=null`。扩展字段 `case_id`、`reader_id` 与每形状 `annotation_id` 用于追溯；它们不是 LabelMe 的评分语义。
 
 `flags.case_complete` 表示本项目的病例完成状态，`flags.has_skipped_shapes` 表示存在未转换的轮廓。有效形状保留顶点顺序和小数坐标，I/J 映射到 x/y，K=0 不写入；无效圆形或多边形的 ID、标签及原因保存在报告 `records[].skipped_shapes`。空形状列表不代表阴性；仅有评分、没有空间标注的病例也可能为空。
 
@@ -236,7 +238,7 @@ if data["schema_version"] != 7:
     raise ValueError("不支持的导出封装版本")
 
 for record in data["records"]:
-    if record["schema_version"] not in (6, 7, 8, 9):
+    if record["schema_version"] not in (6, 7, 8, 9, 10):
         raise ValueError("不支持的记录版本")
     print(record["case_id"], record["quality"]["grade"], record["zones"]["RU"])
     if record["partition"] is not None:

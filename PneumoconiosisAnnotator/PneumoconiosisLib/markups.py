@@ -9,26 +9,27 @@ import qt
 import slicer
 import vtk
 
-from .core import freehand_vertex_count, repaired_polygon, shape_issue
-from .geometry import circle_geometry, measure, measurement_text
+from .core import POINT_KIND_BY_LABEL, freehand_vertex_count, repaired_polygon, shape_issue
+from .geometry import POINT_KINDS, circle_geometry, measure, measurement_text
 
 
-OPACITY_COLORS = {"p": "#46cfff", "q": "#ffc04a", "r": "#e279ff",
-                  "s": "#41de95", "t": "#ff7058", "u": "#8294ff"}
+MARKUP_COLORS = {"p": "#46cfff", "q": "#ffc04a", "r": "#e279ff",
+                  "s": "#41de95", "t": "#ff7058", "u": "#8294ff", "异物": "#b9ee38"}
 REGION_TYPES = ("s", "t", "u")
+MARKUP_NODE_CLASSES = {"circle": "vtkMRMLMarkupsShapeNode", "polygon": "vtkMRMLMarkupsClosedCurveNode",
+                       **dict.fromkeys(POINT_KINDS, "vtkMRMLMarkupsFiducialNode")}
 STROKE_SPACING = 4  # logical screen pixels
 
 
 def _style_markup(display, kind, label):
-    """Apply the image style and report whether color identifies the opacity type."""
-    opacity = (kind == "opacity_point" and label in OPACITY_COLORS
-               or kind == "polygon" and label in REGION_TYPES)
-    if opacity:
-        color = qt.QColor(OPACITY_COLORS[label])
+    """Apply the image style and report whether color identifies the label."""
+    colored = POINT_KIND_BY_LABEL.get(label) == kind or (kind == "polygon" and label in REGION_TYPES)
+    if colored:
+        color = qt.QColor(MARKUP_COLORS[label])
         rgb = (color.redF(), color.greenF(), color.blueF())
         display.SetSelectedColor(*rgb)
         display.SetActiveColor(*rgb)
-        display.SetGlyphScale(.42 if kind == "opacity_point" else .28)
+        display.SetGlyphScale(.42 if kind in POINT_KINDS else .28)
         display.SetLineThickness(.8)
     else:
         display.SetSelectedColor(*((.35, .85, 1.) if kind == "circle" else (1., .78, .25)))
@@ -36,7 +37,7 @@ def _style_markup(display, kind, label):
         display.SetGlyphScale(1.5)
         display.SetLineThickness(.2)
     display.SetColor(*display.GetSelectedColor())
-    return opacity
+    return colored
 
 
 class ImageMarkups(qt.QWidget):
@@ -132,16 +133,14 @@ class ImageMarkups(qt.QWidget):
         self.select(next(iter(self.nodes), None))
 
     def _create_node(self, identifier, kind, label):
-        class_name = {"circle": "vtkMRMLMarkupsShapeNode", "polygon": "vtkMRMLMarkupsClosedCurveNode",
-                      "opacity_point": "vtkMRMLMarkupsFiducialNode"}[kind]
-        node = slicer.mrmlScene.AddNewNodeByClass(class_name, label)
+        node = slicer.mrmlScene.AddNewNodeByClass(MARKUP_NODE_CLASSES[kind], label)
         if node is None:
             raise RuntimeError("ExtraMarkups 未加载，请先准备项目依赖并使用项目启动器打开。")
         node.SetAttribute("PneumoconiosisAnnotationID", identifier)
         node.SetAttribute("PneumoconiosisKind", kind)
         node.SetAttribute("PneumoconiosisCaseID", self.volume.GetName())
         node.SetName(label)
-        if kind == "opacity_point":
+        if kind in POINT_KINDS:
             node.SetLocked(True)
         node.CreateDefaultDisplayNodes()
         if kind == "circle":
@@ -278,7 +277,7 @@ class ImageMarkups(qt.QWidget):
                 # Qt delivers the second press of a rapid pair as a double-click.
                 if not drag and mouse in (qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick) and inside:
                     if self.point_type not in REGION_TYPES:
-                        node = self._create_node(uuid.uuid4().hex, "opacity_point", self.point_type)
+                        node = self._create_node(uuid.uuid4().hex, POINT_KIND_BY_LABEL[self.point_type], self.point_type)
                         node.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
                     else:
                         self.stroke = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode")
@@ -424,7 +423,7 @@ class ImageMarkups(qt.QWidget):
         node = self.nodes.get(self.selected_id)
         if node is None:
             return
-        if node.GetAttribute("PneumoconiosisKind") == "opacity_point":
+        if node.GetAttribute("PneumoconiosisKind") in POINT_KINDS:
             self.editing_point_id = self.selected_id
             node.SetLocked(False)
             self.escape.setEnabled(True)
@@ -469,7 +468,10 @@ class ImageMarkups(qt.QWidget):
     def rename(self, label):
         node = self.nodes.get(self.selected_id)
         if node is not None:
-            node.SetName(label)
+            with slicer.util.NodeModify(node):
+                if node.GetAttribute("PneumoconiosisKind") in POINT_KINDS:
+                    node.SetAttribute("PneumoconiosisKind", POINT_KIND_BY_LABEL[label])
+                node.SetName(label)
 
     def remove(self, identifier=None):
         identifier = identifier or self.selected_id

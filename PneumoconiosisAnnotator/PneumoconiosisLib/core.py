@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .assets import AssetStore, atomic_bytes
 from .dicom_source import file_sha256, scan_cases
-from .geometry import circle_issue, measure, measurement_scale
+from .geometry import POINT_KINDS, circle_issue, measure, measurement_scale
 
 GRADES = ("0/-", "0/0", "0/1", "1/0", "1/1", "1/2", "2/1", "2/2", "2/3", "3/2", "3/3", "3/+")
 ZONES = ("RU", "RM", "RL", "LU", "LM", "LL")
@@ -32,9 +32,12 @@ GRADE_34_DEFECTS = ("组织均衡未关闭", "照片偏黑", "照片偏白", "�
 QUALITY_DEFECTS = tuple(dict.fromkeys((*GENERAL_DEFECTS, *GRADE_34_DEFECTS)))
 
 OPACITY_TYPES = tuple("pqrstu")
+POINT_KIND_BY_LABEL = {**dict.fromkeys(OPACITY_TYPES, "opacity_point"), "异物": "foreign_body_point"}
+SPATIAL_KINDS = ("circle", "polygon", *POINT_KINDS)
 COORDINATES = {"system": "image_ijk", "units": "pixel", "index_base": 0,
                "axes": ["column", "row", "slice"], "origin": "center of top-left stored pixel",
                "opacity_point": "one point; label is the reader-selected p/q/r/s/t/u type",
+               "foreign_body_point": "one point at a reader-marked foreign body",
                "polygon": "ordered vertices; last vertex connects to first",
                "circle": "two diameter endpoints; circle in the measurement plane defined by image.measurement_scale"}
 
@@ -254,8 +257,8 @@ def freehand_vertex_count(points, sample_spacing):
 
 
 def shape_issue(kind, points):
-    if kind == "opacity_point":
-        return None if len(points) == 1 else "每个小阴影应有一个点。"
+    if kind in POINT_KINDS:
+        return None if len(points) == 1 else "点标注应有一个点。"
     return circle_issue(points) if kind == "circle" else polygon_issue(points)
 
 
@@ -270,10 +273,10 @@ def validate_spatial(annotations, image, complete=False):
             raise ValueError("空间标注编号重复。")
         ids.add(identifier)
         kind, label = annotation["kind"], str(annotation["label"]).strip()
-        if kind not in ("circle", "polygon", "opacity_point") or not label or len(label) > 80:
+        if kind not in SPATIAL_KINDS or not label or len(label) > 80:
             raise ValueError("标注类型无效，或名称为空 / 超过 80 字。")
-        if kind == "opacity_point" and (label not in OPACITY_TYPES or len(annotation["points_ijk"]) != 1):
-            raise ValueError("小阴影需要一个点和有效类型。")
+        if kind in POINT_KINDS and (POINT_KIND_BY_LABEL.get(label) != kind or len(annotation["points_ijk"]) != 1):
+            raise ValueError("点标注需要一个坐标，且标签与类型必须一致。")
         positions = annotation["points_ijk"]
         if not positions or (kind == "circle" and len(positions) > 2):
             raise ValueError("圆形最多有两个直径端点；区域草稿至少需要一个顶点。")
@@ -370,7 +373,7 @@ class AnnotationStore:
             if value.get("schema_version") == 8:
                 value["zones"] = validate_zones(value["zones"])
                 value["schema_version"] = 9
-            if any(s["kind"] not in ("circle", "polygon", "opacity_point") for s in value.get("spatial_annotations", [])):
+            if any(s["kind"] not in SPATIAL_KINDS for s in value.get("spatial_annotations", [])):
                 raise ValueError("此病例含不支持的旧版标注，无法当作圆形读取。请使用独立的新标注项目；旧数据仍保留。")
             value.setdefault("spatial_annotations", [])
             value.setdefault("quality", {"grade": None, "reason": ""})
@@ -414,6 +417,8 @@ class AnnotationStore:
             if partition["state"] == "confirmed" and partition.get("confirmed_by") != reader:
                 raise ValueError("分区确认不属于当前读者，请由当前读者重新确认。")
         record_version = 9 if any(z.get("large_opacity") for z in zones.values()) else 7
+        if any(item["kind"] == "foreign_body_point" for item in spatial):
+            record_version = 10
         payload = {"schema_version": record_version, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
                    "zones": zones, "status": status, "display": display or {},
                    "diagnosis": diagnosis, "image": image, "spatial_annotations": spatial, "quality": quality,

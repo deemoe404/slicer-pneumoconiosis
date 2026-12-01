@@ -190,6 +190,35 @@ class LabelmeTests(unittest.TestCase):
         for case in self.cases:
             self.assertEqual(hashlib.sha256(Path(case["file_path"]).read_bytes()).hexdigest(), case["source_sha256"])
 
+    def test_foreign_body_points_round_trip_as_separate_labels_and_coordinates(self):
+        case_id, reader = self.case["case_id"], "reader-01"
+        labels = [("foreign_body_point", "异物"), ("foreign_body_point", "异物"), ("opacity_point", "p")]
+        annotations = [{"id": str(uuid.uuid4()), "kind": kind, "label": label, "points_ijk": [[i + .25, 2.5, 0]]}
+                       for i, (kind, label) in enumerate(labels)]
+        self.store.save(case_id, reader, empty_zones(), spatial_annotations=annotations, quality={"grade": 2})
+        self.store.close()
+        self.store = AnnotationStore(self.directory / "project")
+        saved = self.store.get(case_id, reader)
+        self.assertEqual(saved["schema_version"], 10)
+        self.assertEqual(saved["quality"]["defects"], [])
+        native = self.store.export(self.directory / "exports", [case_id]) / reader
+        with (native / (reader + "-spatial.csv")).open(encoding="utf-8-sig") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([(r["kind"], r["label"]) for r in rows], labels)
+        self.assertEqual([(float(r["i"]), float(r["j"])) for r in rows], [(i + .25, 2.5) for i in range(3)])
+        shapes, skipped = label_file(saved)
+        self.assertFalse(skipped)
+        for original, shape in zip(annotations, shapes["shapes"], strict=True):
+            self.assertEqual(shape["shape_type"], "point")
+            self.assertEqual((shape["source_kind"], shape["label"]), (original["kind"], original["label"]))
+            self.assertEqual(shape["points"], [original["points_ijk"][0][:2]])
+            self.assertIsNone(shape["measurement"])
+        for invalid in (dict(annotations[0], label="p"), dict(annotations[0], kind="opacity_point"),
+                        dict(annotations[0], points_ijk=[[0, 0, 0], [1, 1, 0]])):
+            with self.assertRaises(ValueError):
+                self.store.save(case_id, reader, empty_zones(), spatial_annotations=[invalid])
+        self.assertEqual(self.store.get(case_id, reader)["spatial_annotations"], saved["spatial_annotations"])
+
     def test_non_square_pixels_export_same_physical_circle_without_resampling(self):
         record = self.store.get(self.case["case_id"], "reader-01")
         record["image"]["measurement_scale"] = measurement_scale({"PixelSpacing": [.2, .4]})

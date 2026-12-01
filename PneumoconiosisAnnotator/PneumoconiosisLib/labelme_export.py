@@ -15,7 +15,7 @@ from PIL import Image
 from .assets import atomic_bytes
 from .dicom_source import open_source
 from .core import atomic_write, shape_issue, validate_reader, validate_spatial
-from .geometry import circle_contour, circle_geometry
+from .geometry import POINT_KINDS, circle_contour, circle_geometry
 from .references import read_reference
 
 LABELME_VERSION = "7.9.1"
@@ -53,7 +53,7 @@ def label_file(record):
                             "reason": shape_issue(annotation["kind"], annotation["points_ijk"])})
             continue
         points, shape_type = annotation["points_ijk"], "polygon"
-        if annotation["kind"] == "opacity_point":
+        if annotation["kind"] in POINT_KINDS:
             shape_type = "point"
         elif annotation["kind"] == "circle":
             center, radii = circle_geometry(points, record["image"])

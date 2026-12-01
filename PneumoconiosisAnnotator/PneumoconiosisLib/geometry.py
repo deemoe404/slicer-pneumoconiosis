@@ -5,6 +5,9 @@ import numpy as np
 from scipy.spatial import ConvexHull
 
 
+POINT_KINDS = ("opacity_point", "foreign_body_point")
+
+
 def measurement_scale(dataset):
     for name in ("PixelSpacing", "ImagerPixelSpacing"):
         try:
@@ -42,7 +45,7 @@ def circle_contour(points, image, count=128):
 
 
 def measure(kind, points, image):
-    if kind == "opacity_point":
+    if kind in POINT_KINDS:
         return None
     scale = image.get("measurement_scale") or measurement_scale({})
     xy = np.asarray(points, dtype=float)[:, :2] * scale["spacing"]
