@@ -249,20 +249,22 @@ class ImageMarkups(qt.QWidget):
     def start_points(self, label):
         self.finish()
         self.point_type = label
-        self.view.setViewCursor(qt.QCursor(qt.Qt.CrossCursor))
+        self.view.setViewCursor(qt.QCursor(qt.Qt.ArrowCursor))
         self.escape.setEnabled(True)
         self.selection_changed()
 
     def eventFilter(self, obj, event):
         mouse = event.type()
+        if self.point_type and obj == self.viewport and mouse == qt.QEvent.CursorChange:
+            # Native Markups may request a hand as the freehand curve gains vertices.
+            if self.viewport.cursor.shape() != qt.Qt.ArrowCursor:
+                self.view.setViewCursor(qt.QCursor(qt.Qt.ArrowCursor))
         if self.point_type and obj in (self.viewport, self.view) and mouse in (
                 qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick, qt.QEvent.MouseMove, qt.QEvent.MouseButtonRelease):
             drag = self.stroke is not None
             if (mouse == qt.QEvent.MouseMove and not drag and event.modifiers() == qt.Qt.NoModifier
                     and event.buttons() in (qt.Qt.NoButton, qt.Qt.LeftButton)):
                 # Leave pan gestures to Slicer, but don't run native hover picking while drawing.
-                if self.viewport.cursor.shape() != qt.Qt.CrossCursor:
-                    self.view.setViewCursor(qt.QCursor(qt.Qt.CrossCursor))
                 event.accept()
                 return True
             if (drag and mouse == qt.QEvent.MouseMove
@@ -425,8 +427,8 @@ class ImageMarkups(qt.QWidget):
                 self.editing_point_id = None
                 if node is not None:
                     node.SetLocked(True)
-            self.view.unsetViewCursor()
             self.point_type = None
+            self.view.unsetViewCursor()
             self.escape.setEnabled(False)
             if not self.updating:
                 self.selection_changed()

@@ -128,7 +128,7 @@ def capture():
             event = qt.QMouseEvent(kind, qt.QPointF(local_pixel), qt.QPointF(global_pixel),
                                    button, held, qt.Qt.NoModifier)
             slicer.app.sendEvent(viewport, event)
-        assert viewport.cursor.shape() == qt.Qt.CrossCursor
+        assert viewport.cursor.shape() == qt.Qt.ArrowCursor
     slicer.app.sendEvent(widget.markups.escape, qt.QShortcutEvent(widget.markups.escape.key, widget.markups.escape.id()))
     assert widget.markups.point_type is None
     assert [p["label"] for p in widget.spatialState] == ["p", "p", "q"]

@@ -10,7 +10,8 @@ import vtk
 
 from .partition import ZONE_LABELS, zone_map
 
-OUTLINE_COLOR = (.82, .82, .82)
+OUTLINE_COLOR = (1., 0., 0.)
+LANDMARK_COLOR = (.82, .82, .82)
 ANCHORS = (("R", "apex", "R-A"), ("R", "dome", "R-D"), ("L", "apex", "L-A"), ("L", "dome", "L-D"))
 
 
@@ -75,8 +76,8 @@ class ImagePartition:
             self.anchors.SetFixedNumberOfControlPoints(True)
             display = self.anchors.GetDisplayNode()
             display.AddViewNodeID(slicer.app.layoutManager().sliceWidget("Red").mrmlSliceNode().GetID())
-            display.SetColor(*OUTLINE_COLOR)
-            display.SetSelectedColor(*OUTLINE_COLOR)
+            display.SetColor(*LANDMARK_COLOR)
+            display.SetSelectedColor(*LANDMARK_COLOR)
             display.SetActiveColor(1., 1., 1.)
             display.SetGlyphScale(1.)
             display.SetTextScale(1.7)
