@@ -108,21 +108,30 @@ class ImageMarkups(qt.QWidget):
             self.updating = False
 
     def restore(self, volume, records, image):
-        self.clear()
-        self.updating = True
-        self.volume = volume
-        self.image = image
+        scene = slicer.mrmlScene
+        # ExtraMarkups initializes circle displays on individual scene node-added events.
+        batch = not any(record["kind"] == "circle" for record in records)
+        if batch:
+            scene.StartState(scene.BatchProcessState)
         try:
+            self.clear()
+            self.updating = True
+            self.volume = volume
+            self.image = image
             matrix = vtk.vtkMatrix4x4()
             volume.GetIJKToRASMatrix(matrix)
             for record in records:
                 node = self._create_node(record["id"], record["kind"], record["label"])
+                positions = vtk.vtkPoints()
+                positions.SetDataTypeToDouble()
                 for point in record["points_ijk"]:
-                    world = matrix.MultiplyPoint(list(point) + [1])
-                    node.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
-            self._update_visuals()
+                    positions.InsertNextPoint(matrix.MultiplyPoint([*point, 1])[:3])
+                node.SetControlPointPositionsWorld(positions)
             self.last_snapshot = self.capture()
+            self._update_visuals()
         finally:
+            if batch:
+                scene.EndState(scene.BatchProcessState)
             self.updating = False
         self.select(next(iter(self.nodes), None))
 
@@ -166,7 +175,7 @@ class ImageMarkups(qt.QWidget):
         return node
 
     def _update_visuals(self):
-        records = self.capture()
+        records = self.last_snapshot
         present = {record["id"] for record in records}
         for identifier in self.nodes.keys() - present:
             self.labels[identifier].hide()
@@ -222,9 +231,9 @@ class ImageMarkups(qt.QWidget):
         inverse.DeepCopy(self.slice.GetXYToRAS())
         inverse.Invert()
         ratio = self.view.devicePixelRatioF()
-        for record in self.capture():
-            label = self.labels[record["id"]]
-            if not label.text:
+        for record in self.last_snapshot:
+            label = self.labels.get(record["id"])
+            if label is None or not label.text:
                 continue
             points = record["points_ijk"]
             anchor = [max(p[0] for p in points), min(p[1] for p in points), 0, 1]
@@ -344,12 +353,12 @@ class ImageMarkups(qt.QWidget):
         snapshot = self.capture()
         if snapshot == self.last_snapshot:
             return
+        self.last_snapshot = snapshot
         self.updating = True
         try:
             self._update_visuals()
         finally:
             self.updating = False
-        self.last_snapshot = snapshot
         identifier = node.GetAttribute("PneumoconiosisAnnotationID")
         if self.editing_point_id and self.editing_point_id != identifier:
             self.finish()

@@ -282,6 +282,14 @@ class PersistenceTests(unittest.TestCase):
                 self.store.save("CXR-0", "r", zones, "complete", spatial_annotations=[shape], quality={"grade": 1, "reason": ""})
         self.assertIsNone(polygon_issue([[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]]))
 
+    def test_polygon_validation_tracks_edits_to_the_same_vertex_list(self):
+        points = [[0, 0], [20, 0], [20, 20], [0, 20]]
+        self.assertIsNone(polygon_issue(points))
+        points[1][:] = [0, 20]
+        self.assertIn("重合", polygon_issue(points))
+        points[1][:] = [20, 0]
+        self.assertIsNone(polygon_issue(points))
+
     def test_freehand_release_clips_only_a_short_invalid_finishing_hook(self):
         outline = [(0, 0), (22, -8), (43, -6), (55, 9), (58, 24), (49, 42),
                    (33, 49), (15, 46), (-2, 38), (-11, 24), (-9, 13), (-4, 8), (4, 4)]

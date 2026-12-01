@@ -710,7 +710,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
     def _restoreSpatial(self):
         self.spatialState = self.currentRecord["spatial_annotations"]
         self.markups.restore(self.volume, self.spatialState, self.cases[self.currentIndex])
-        self.spatialState = self.markups.capture()
+        self.spatialState = self.markups.last_snapshot
         self.updateSpatialControls()
 
     def spatialChanged(self, annotations):
@@ -739,10 +739,11 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                     item.setData(qt.Qt.UserRole, identifier)
             selected_item = None
             selected_issue = None
+            records = {record["id"]: record for record in self.spatialState}
             for row, (identifier, node) in enumerate(self.markups.nodes.items()):
                 kind = node.GetAttribute("PneumoconiosisKind")
                 count = node.GetNumberOfDefinedControlPoints()
-                record = next((v for v in self.spatialState if v["id"] == identifier), None)
+                record = records.get(identifier)
                 draft = record is not None and shape_issue(kind, record["points_ijk"])
                 suffix = " · 草稿" if draft else (" · 待放置" if count == 0 else "")
                 size = measurement_text(measure(kind, record["points_ijk"], self.cases[self.currentIndex])) if record and not draft else ""

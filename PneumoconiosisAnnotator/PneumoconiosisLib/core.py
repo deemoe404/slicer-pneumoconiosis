@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import uuid
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 from .assets import AssetStore, atomic_bytes
@@ -119,7 +120,12 @@ def polygon_issue(points):
     """A usable 2D region is a non-degenerate, simple closed polygon."""
     if len(points) < 3:
         return "区域至少需要 3 个顶点。"
-    xy = [(p[0], p[1]) for p in points]
+    return _polygon_issue(tuple((p[0], p[1]) for p in points))
+
+
+@lru_cache(maxsize=256)
+def _polygon_issue(xy):
+    # Key by the actual vertices so editing a point always validates the new outline.
     if len(set(xy)) != len(xy):
         return "区域有重合顶点，请拖开或删除重复点。"
 
