@@ -214,7 +214,6 @@ def run():
         check(w.changeReader() and w._zonesFromUI() == first_zones, "switching reader restores original record")
         w.store.connection.executescript("CREATE TEMP TRIGGER reject_save BEFORE INSERT ON annotations BEGIN SELECT RAISE(ABORT, 'QA forced save failure'); END;")
         w.features.qualityChoices.buttons[2].click()
-        w.features.defects["吸气不足"].click()
         check(not w.selectCase(1) and w.currentIndex == 0, "save failure blocks case switch and retains current input")
         check(w.saveLabel.isVisible() and w.retryButton.isVisible(), "actual save errors and retry remain visible")
         check(w.completeButton.property("completionState") == "missing" and "save" in w.updateCompletionControls(),
@@ -232,7 +231,7 @@ def run():
         # Non-scorable is a valid result without mandatory text or audio.
         w.selectCase(2)
         w.features.qualityChoices.buttons[4].click()
-        w.features.defects["运动模糊"].click()
+        w.features.defects["照片偏黑"].click()
         w.features.stage.buttons["无尘肺"].click()
         for zone in ZONES:
             rate(w, zone, "0/0")

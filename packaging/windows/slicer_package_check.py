@@ -205,7 +205,8 @@ try:
           "installed LabelMe export pairs original-size PNG with the saved circle")
     w.deleteMarkupButton.click()
     w.features.qualityChoices.buttons[2].click()
-    w.features.defects["吸气不足"].click()
+    check(not w.features.reason.isVisible() and not any(box.isVisible() for box in w.features.defects.values()),
+          "good-quality grade needs only the grade selection")
     w.features.stage.buttons["无尘肺"].click()
     for slider in w.gradeSliders.values():
         slider.set_value("0/0")

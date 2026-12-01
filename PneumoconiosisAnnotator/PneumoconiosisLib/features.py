@@ -12,7 +12,7 @@ import qt
 import slicer
 
 from .assets import resolve_asset
-from .core import GENERAL_DEFECTS, GRADE_34_DEFECTS, QUALITY_DEFECTS, QUALITY_GRADES, utc_now
+from .core import GRADE_34_DEFECTS, QUALITY_DEFECTS, QUALITY_GRADES, utc_now
 from .partition import validate_partition
 from .partition_view import ImagePartition
 from .workers import Worker
@@ -46,18 +46,19 @@ class CaseFeatures:
         layout.addLayout(row)
 
         self.defects = {}
+        self.quality_detail_group = None
+        self.quality_detail_drafts = {}
         self.defectGrid = qt.QGridLayout()
         for name in QUALITY_DEFECTS:
             box = qt.QCheckBox(name, self.qualityWidget)
             box.connect("clicked(bool)", lambda checked, name=name: self.defect_changed(name, checked))
             self.defects[name] = box
         layout.addLayout(self.defectGrid)
-        self.show_defects(None)
         self.reason = qt.QLineEdit()
-        self.reason.setPlaceholderText("质量缺陷说明（选择其他时必填）")
         self.reason.setMaxLength(2000)
         self.reason.connect("textEdited(QString)", self.changed)
         layout.addWidget(self.reason)
+        self.show_defects(None)
 
         self.diagnosisWidget = qt.QGroupBox("最终诊断结果")
         layout = qt.QVBoxLayout(self.diagnosisWidget)
@@ -130,14 +131,15 @@ class CaseFeatures:
         self.audioTimer.connect("timeout()", self.recording_time)
 
     def show_defects(self, grade):
-        names = GRADE_34_DEFECTS if grade in (3, 4) else GENERAL_DEFECTS
+        names = GRADE_34_DEFECTS if grade in (3, 4) else ()
         # Keep previously recorded options accessible until the reader removes them.
         visible = (*names, *(n for n, box in self.defects.items() if n not in names and box.isChecked()))
         for name, box in self.defects.items():
             self.defectGrid.removeWidget(box)
             box.setVisible(name in visible)
-        if hasattr(self, "reason"):
-            self.reason.setPlaceholderText("质量缺陷说明（选填）" if "其他" not in visible else "质量缺陷说明（选择其他时必填）")
+        self.reason.setVisible(bool(visible or self.reason.text))
+        other_required = grade in (3, 4) and "其他" in visible
+        self.reason.setPlaceholderText("质量缺陷说明（选择其他时必填）" if other_required else "质量缺陷说明（选填）")
         for index, name in enumerate(visible):
             self.defectGrid.addWidget(self.defects[name], index // 3, index % 3)
 
@@ -145,10 +147,12 @@ class CaseFeatures:
         if self.restoring or not hasattr(self, "defects") or self.w.updating:
             return
         grade = self.qualityChoices.value
-        clear = self.defects["无明显缺陷"]
-        clear.setEnabled(grade == 1)
-        clear.setChecked(grade == 1 and not any(box.isChecked() for name, box in self.defects.items() if name != "无明显缺陷"))
-        self.show_defects(grade)
+        # Poor and unusable share the same checklist. Keep other grades' details
+        # available if the reader switches back while editing this assessment.
+        group = 3 if grade == 4 else grade
+        if group != self.quality_detail_group:
+            self.quality_detail_drafts[self.quality_detail_group] = self.quality_details()
+            self.set_quality_details(grade, self.quality_detail_drafts.get(group, {}))
         self.changed()
 
     def defect_changed(self, name, checked):
@@ -160,23 +164,30 @@ class CaseFeatures:
         self.changed()
 
     def quality(self):
-        return {"grade": self.qualityChoices.value, "reason": self.reason.text,
-                "defects": [name for name, box in self.defects.items() if box.isChecked()]}
+        return {"grade": self.qualityChoices.value, **self.quality_details()}
+
+    def quality_details(self):
+        return {"reason": self.reason.text, "defects": [name for name, box in self.defects.items() if box.isChecked()]}
 
     def diagnosis(self):
         return {"stage": self.stage.value or self.saved_diagnosis.get("stage"),
                 "note": self.note.text}
 
-    def restore_reading(self, quality, diagnosis):
-        self.qualityChoices.set_value(quality.get("grade"))
+    def set_quality_details(self, grade, quality):
+        self.quality_detail_group = 3 if grade == 4 else grade
         for name, box in self.defects.items():
             box.setChecked(name in quality.get("defects", []))
-        self.defects["无明显缺陷"].setEnabled(quality.get("grade") == 1)
-        self.show_defects(quality.get("grade"))
-        missing = quality.get("grade") is not None and not quality.get("defects")
+        self.reason.setText(quality.get("reason", ""))
+        self.show_defects(grade)
+
+    def restore_reading(self, quality, diagnosis):
+        grade = quality.get("grade")
+        self.qualityChoices.set_value(grade)
+        self.quality_detail_drafts.clear()
+        self.set_quality_details(grade, quality)
+        missing = quality.get("grade") in (3, 4) and not quality.get("defects")
         if missing:
             self.reason.setPlaceholderText("缺陷未记录 · 可勾选上方标签")
-        self.reason.setText(quality.get("reason", ""))
         self.stage.set_value(diagnosis.get("stage"))
         self.saved_diagnosis = dict(diagnosis)
         self.note.setText(diagnosis.get("note", ""))
@@ -184,7 +195,6 @@ class CaseFeatures:
     def changed(self, *_):
         if self.restoring or self.w.updating or self.w.currentRecord is None:
             return
-        self.reason.setPlaceholderText("质量缺陷说明（选择其他时必填）")
         self.w.currentRecord["status"] = "draft"
         self.w.dirty = True
         self.w.setSaveStatus("正在保存…")

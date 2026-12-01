@@ -37,7 +37,7 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(len(rows), 6)
             self.assertTrue(all((row["diagnosis_stage"], row["diagnosis_note"], row["quality_defects"]) ==
                                 (stage, reader, defects) for row in rows))
-        for quality, diagnosis, message in (({"grade": 2}, {"stage": "未明确"}, "缺陷"),
+        for quality, diagnosis, message in (({"grade": 4}, {"stage": "未明确"}, "缺陷"),
                 ({"grade": 1}, {}, "最终诊断"), ({"grade": 3, "defects": ["其他"]}, {"stage": "壹期"}, "说明")):
             with self.assertRaisesRegex(ValueError, message):
                 self.store.save("CXR-0", "a", zones, "complete", quality=quality, diagnosis=diagnosis)

@@ -906,7 +906,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                     if quality["grade"] is None:
                         target = self.features.qualityChoices.buttons[1]
                     elif not quality["defects"]:
-                        target = self.features.defects["曝光不足"]
+                        target = self.features.defectGrid.itemAtPosition(0, 0).widget()
                     else:
                         target = self.features.reason
                 else:

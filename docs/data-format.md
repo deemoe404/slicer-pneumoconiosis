@@ -125,7 +125,7 @@ JSON 保留 `0/1` 等原始字符串；CSV 使用 `P0_1`，防止表格软件转
 
 ### 整片质量
 
-`quality.grade` 是 `null` 或整数 1–4：1 优片、2 良片、3 差片、4 废片。未评为 `null`，不能用 0 替代。`quality.reason` 是可为空的字符串，最多 2000 字；选「其他」时须填写。质量缺陷保存在 `quality.defects` 数组，CSV 用竖线连接，2–4 级提交时至少选择一项。导出的 `quality_reason` 可以为空。
+`quality.grade` 取 `null`（未评）或整数 1–4（优片、良片、差片、废片）。`quality.reason` 最多 2000 字，3、4 级选「其他」时须填写。质量缺陷保存在 `quality.defects` 数组，CSV 用竖线连接。1、2 级可用空数组提交，3、4 级提交时至少选择一项。导出的 `quality_reason` 可以为空。
 
 当前记录没有通用文字 `note` 字段。补充评价使用可选语音记录，相关变更见 [CHANGELOG](../CHANGELOG.md)。
 

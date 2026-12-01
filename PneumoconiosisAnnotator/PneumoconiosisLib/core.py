@@ -98,9 +98,9 @@ def validate_quality(quality, complete=False):
         raise ValueError("质量缺陷标签无效。")
     if "无明显缺陷" in defects and (len(defects) != 1 or grade != 1):
         raise ValueError("无明显缺陷只适用于1级，且不能与其他缺陷同时选择。")
-    if complete and grade != 1 and not defects:
+    if complete and grade in (3, 4) and not defects:
         raise ValueError("请选择至少一项胸片质量缺陷。")
-    if complete and "其他" in defects and not reason:
+    if complete and grade in (3, 4) and "其他" in defects and not reason:
         raise ValueError("请填写其他质量缺陷的说明。")
     return {"grade": grade, "reason": reason, "defects": [d for d in QUALITY_DEFECTS if d in defects]}
 

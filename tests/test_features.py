@@ -71,6 +71,16 @@ class FeatureTests(unittest.TestCase):
         record = self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "未明确"}, quality={"grade": 3, "reason": "吸气不足", "defects": ["吸气不足"]})
         self.assertEqual(record["quality"]["reason"], "吸气不足")
 
+    def test_only_poor_and_unusable_grades_require_a_defect_to_complete(self):
+        for grade in (1, 2):
+            record = self.store.save("CXR-0", "r", self.scored, "complete",
+                                     diagnosis={"stage": "无尘肺"}, quality={"grade": grade})
+            self.assertEqual(record["quality"], {"grade": grade, "reason": "", "defects": []})
+        for grade in (3, 4):
+            with self.assertRaisesRegex(ValueError, "缺陷"):
+                self.store.save("CXR-0", "r", self.scored, "complete",
+                                diagnosis={"stage": "无尘肺"}, quality={"grade": grade})
+
     def test_six_zones_use_apex_to_dome_and_cover_exactly_the_lung_masks(self):
         labels = zone_map(self.right, self.left, self.landmarks)
         self.assertEqual(labels[29, 25], 1)
