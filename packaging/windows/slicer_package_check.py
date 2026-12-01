@@ -230,16 +230,24 @@ try:
                                  "jobs": list(w.features.jobs), "case": w.currentRecord["case_id"]}
     check(not w.features.jobs and w.features.partition.state is not None, "GUI runs the real lung model through QProcess")
     check(w.features.partition.state["state"] == "pending_review", "machine partition awaits confirmation")
-    overlay = w.features.partition.overlay
-    segments = overlay.GetSegmentation()
-    check(segments.GetNumberOfSegments() == 6, "six native overlay segments are present")
-    check(overlay.GetDisplayNode().GetOpacity2DFill() == 0 and
-          all(tuple(segments.GetNthSegment(i).GetColor()) == (1., 0., 0.) for i in range(6)),
-          "installed lung partition uses red outlines with no fill")
+    partition = w.features.partition
+    check(partition.overlay.GetSegmentation().GetNumberOfSegments() == 6, "six native overlay segments are present")
+    lung_display = partition.lungs.GetDisplayNode()
+    divider_display = partition.dividers.GetDisplayNode()
+    check(not lung_display.GetVisibility() and divider_display.GetVisibility()
+          and partition.dividers.GetPolyData().GetNumberOfLines() >= 4
+          and tuple(divider_display.GetColor()) == (1., 0., 0.) and lung_display.GetOpacity2DFill() == 0,
+          "internal red zone dividers are visible by default with the lung outline off")
+    w.features.outlineCheck.click()
+    w.features.dividerCheck.click()
+    check(lung_display.GetVisibility() and not divider_display.GetVisibility(),
+          "the lung outline can be shown independently of the zone dividers")
+    w.features.outlineCheck.click()
+    w.features.dividerCheck.click()
     reference_view = slicer.app.layoutManager().sliceWidget("PneumoReference")
     check(reference_view.mrmlSliceCompositeNode().GetBackgroundVolumeID() == w.references.volume.GetID()
           and all(not node.GetDisplayNode().IsDisplayableInView(reference_view.mrmlSliceNode().GetID())
-                  for node in (w.features.partition.lungs, w.features.partition.overlay, w.features.partition.anchors)),
+                  for node in (partition.lungs, partition.dividers, partition.overlay, partition.anchors)),
           "model inference uses the case and its lung overlays do not appear on the standard")
     w.features.confirmButton.click()
     check(w.completeCase(), "quality, six scores and explicit confirmation complete the case")

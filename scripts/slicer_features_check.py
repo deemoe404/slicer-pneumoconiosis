@@ -188,7 +188,8 @@ try:
     check(all((paths[1].parent / r["partition"]["zone_map"]["path"]).exists() for r in package["records"]), "export bundle contains original-resolution six-zone maps for all 11 cases")
     REPORT["expected_first"] = w.currentRecord
     REPORT["export_json"] = str(paths[1])
-    f.partition.set_visible(True)
+    f.outlineCheck.setChecked(True)
+    f.dividerCheck.setChecked(True)
     events(.2)
     check(window.grab().save(str(OUT / "features-preview.png")), "capture the actual new Slicer quality, recording and editable partition interface")
     REPORT["success"] = True

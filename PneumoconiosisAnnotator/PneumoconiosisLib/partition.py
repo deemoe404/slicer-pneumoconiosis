@@ -84,6 +84,18 @@ def zone_map(right, left, landmarks):
     return result
 
 
+def divider_segments(labels, landmarks):
+    """Yield only shared edges of adjacent lung zones, in source pixel coordinates."""
+    for side, first_label in (("R", 1), ("L", 4)):
+        for upper, cut in enumerate(cuts(landmarks, side), first_label):
+            row = math.ceil(cut)
+            shared = (labels[row - 1] == upper) & (labels[row] == upper + 1)
+            # Each contiguous run has two ends, including runs touching the image edge.
+            ends = np.flatnonzero(np.diff(np.r_[False, shared, False]))
+            for start, stop in ends.reshape(-1, 2):
+                yield (start - .5, row - .5), (stop - .5, row - .5)
+
+
 def validate_partition_confirmation(partition):
     if partition is not None and partition.get("state") != "confirmed":
         raise ValueError("请先核对左右肺野和肺尖 / 膈顶，再点击“确认分区”。")

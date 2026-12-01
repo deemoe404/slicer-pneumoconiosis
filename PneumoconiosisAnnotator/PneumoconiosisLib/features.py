@@ -92,10 +92,15 @@ class CaseFeatures:
             row.addWidget(button)
         layout.addLayout(row)
         row = qt.QHBoxLayout()
-        self.visibleCheck = qt.QCheckBox("显示分区")
-        self.visibleCheck.setChecked(True)
-        self.visibleCheck.connect("toggled(bool)", lambda value: self.partition.set_visible(value))
-        row.addWidget(self.visibleCheck)
+        self.partition = ImagePartition(self.partition_edited, self.w.showError)
+        self.outlineCheck = qt.QCheckBox("肺轮廓线")
+        self.dividerCheck = qt.QCheckBox("肺区分割线")
+        self.outlineCheck.setToolTip("显示左右肺野的外轮廓。")
+        self.dividerCheck.setToolTip("显示上、中、下肺区的分割线及定位点。")
+        self.dividerCheck.setChecked(self.partition.show_dividers)
+        for box in (self.outlineCheck, self.dividerCheck):
+            box.connect("toggled(bool)", self.set_partition_visibility)
+            row.addWidget(box)
         self.confirmButton = qt.QPushButton("确认分区")
         self.confirmButton.connect("clicked()", self.confirm_partition)
         row.addWidget(self.confirmButton)
@@ -103,7 +108,6 @@ class CaseFeatures:
         self.clearButton.connect("clicked()", self.clear_partition)
         row.addWidget(self.clearButton)
         layout.addLayout(row)
-        self.partition = ImagePartition(self.partition_edited, self.w.showError)
 
         self.audioWidget = ctk.ctkCollapsibleButton()
         self.audioWidget.text = "语音备注"
@@ -140,8 +144,13 @@ class CaseFeatures:
         self.reason.setVisible(bool(visible or self.reason.text))
         other_required = grade in (3, 4) and "其他" in visible
         self.reason.setPlaceholderText("质量缺陷说明（选择其他时必填）" if other_required else "质量缺陷说明（选填）")
-        for index, name in enumerate(visible):
-            self.defectGrid.addWidget(self.defects[name], index // 3, index % 3)
+        cell = 0
+        for name in visible:
+            span = {"心后区肺纹理难以辨认": 2, "两侧肺尖至肋膈角的侧胸壁显示不佳": 3}.get(name, 1)
+            if cell % 3 + span > 3:
+                cell += 3 - cell % 3
+            self.defectGrid.addWidget(self.defects[name], cell // 3, cell % 3, 1, span)
+            cell += span
 
     def grade_changed(self):
         if self.restoring or not hasattr(self, "defects") or self.w.updating:
@@ -215,7 +224,6 @@ class CaseFeatures:
             self.audio = copy.deepcopy(record["audio"])
             self.editPointsButton.setChecked(False)
             self.partition.restore(self.w.volume, self.partition_state, self.w.store.assets)
-            self.partition.set_visible(self.visibleCheck.isChecked())
         except Exception as exc:
             self.partition.clear()
             self.w.showError("分区恢复失败：" + str(exc) + "；可清除损坏分区后重新生成。")
@@ -335,7 +343,6 @@ class CaseFeatures:
             if self.w.currentRecord and self.w.currentRecord["case_id"] == job["case_id"] and self.w.currentReader == job["reader_id"] and self.partition_state is None:
                 self.partition_state = partition
                 self.partition.restore(self.w.volume, partition, self.w.store.assets)
-                self.partition.set_visible(self.visibleCheck.isChecked())
                 self.changed()
                 self.w.flushSave()
         except Exception as exc:
@@ -358,6 +365,9 @@ class CaseFeatures:
 
     def partition_edited(self):
         self.changed()
+
+    def set_partition_visibility(self, *_):
+        self.partition.set_visibility(self.outlineCheck.isChecked(), self.dividerCheck.isChecked())
 
     def edit_lungs(self):
         self.w.markups.finish()
@@ -514,7 +524,8 @@ class CaseFeatures:
         self.editLungsButton.setEnabled(active and editable)
         self.editPointsButton.setEnabled(active and editable)
         self.confirmButton.setEnabled(active and editable)
-        self.visibleCheck.setEnabled(active and editable)
+        self.outlineCheck.setEnabled(active and editable)
+        self.dividerCheck.setEnabled(active and editable)
         self.clearButton.setEnabled(active and present)
         self.audioCombo.setEnabled(active and bool(self.audio) and not recording)
         self.playButton.setEnabled(active and bool(self.audio) and not recording)

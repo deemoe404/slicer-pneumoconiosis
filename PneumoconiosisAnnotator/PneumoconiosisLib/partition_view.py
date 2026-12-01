@@ -8,7 +8,7 @@ import qt
 import slicer
 import vtk
 
-from .partition import ZONE_LABELS, zone_map
+from .partition import ZONE_LABELS, divider_segments, zone_map
 
 OUTLINE_COLOR = (1., 0., 0.)
 LANDMARK_COLOR = (.82, .82, .82)
@@ -19,12 +19,13 @@ class ImagePartition:
     def __init__(self, changed, error):
         self.changed, self.error = changed, error
         self.volume = self.assets = self.state = None
-        self.lungs = self.overlay = self.anchors = None
+        self.lungs = self.overlay = self.dividers = self.anchors = None
         self.dialog = self.editor = self.editor_node = None
         self.observers = []
         self.updating = False
         self.masks_dirty = False
-        self.visible = True
+        self.show_outline = False
+        self.show_dividers = True
         self.timer = qt.QTimer()
         self.timer.setSingleShot(True)
         self.timer.setInterval(250)
@@ -37,11 +38,11 @@ class ImagePartition:
         for node, tag in self.observers:
             node.RemoveObserver(tag)
         self.observers = []
-        for node in (self.lungs, self.overlay, self.anchors, self.editor_node):
+        for node in (self.lungs, self.overlay, self.dividers, self.anchors, self.editor_node):
             if node is not None and node.GetScene() is not None:
                 slicer.mrmlScene.RemoveNode(node)
         self.volume = self.assets = self.state = None
-        self.lungs = self.overlay = self.anchors = self.editor_node = None
+        self.lungs = self.overlay = self.dividers = self.anchors = self.editor_node = None
         self.masks_dirty = False
         self.updating = False
 
@@ -60,8 +61,21 @@ class ImagePartition:
                 slicer.util.updateSegmentBinaryLabelmapFromArray(mask[None].astype(np.uint8), self.lungs, identifier, volume)
             self.lungs.GetDisplayNode().SetVisibility(False)
             self.overlay = self._segmentation("六肺区 · " + volume.GetName())
+            # Keep the six native segments available in Slicer. Their closed contours
+            # also trace the lung perimeter, so draw the internal dividers separately.
+            self.overlay.GetDisplayNode().SetVisibility(False)
             for name in ZONE_LABELS.values():
                 self.overlay.GetSegmentation().AddEmptySegment(name, name, OUTLINE_COLOR)
+            self.dividers = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "肺区分割线")
+            self.dividers.SetAttribute("PneumoconiosisCaseID", volume.GetName())
+            self.dividers.CreateDefaultDisplayNodes()
+            lines = self.dividers.GetDisplayNode()
+            lines.AddViewNodeID(slicer.app.layoutManager().sliceWidget("Red").mrmlSliceNode().GetID())
+            lines.SetColor(*OUTLINE_COLOR)
+            lines.SetOpacity(.85)
+            lines.SetSliceDisplayModeToProjection()
+            lines.SetVisibility2D(True)
+            lines.SetVisibility3D(False)
             self.anchors = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsFiducialNode", "肺尖与膈顶")
             self.anchors.SetMaximumNumberOfControlPoints(4)
             self.anchors.SetRequiredNumberOfControlPoints(4)
@@ -146,30 +160,49 @@ class ImagePartition:
         if self.state is None:
             return
         try:
-            labels = zone_map(*self.masks(), self.landmarks())
+            landmarks = self.landmarks()
+            labels = zone_map(*self.masks(), landmarks)
             self.updating = True
             with slicer.util.RenderBlocker():
                 for value, name in ZONE_LABELS.items():
                     slicer.util.updateSegmentBinaryLabelmapFromArray((labels == value)[None].astype(np.uint8), self.overlay, name, self.volume)
-            self.overlay.GetDisplayNode().SetVisibility(self.visible)
+                matrix = vtk.vtkMatrix4x4()
+                self.volume.GetIJKToRASMatrix(matrix)
+                points, cells = vtk.vtkPoints(), vtk.vtkCellArray()
+                for segment in divider_segments(labels, landmarks):
+                    cells.InsertNextCell(2)
+                    for x, y in segment:
+                        point = matrix.MultiplyPoint((x, y, 0, 1))
+                        cells.InsertCellPoint(points.InsertNextPoint(point[:3]))
+                lines = vtk.vtkPolyData()
+                lines.SetPoints(points)
+                lines.SetLines(cells)
+                self.dividers.SetAndObservePolyData(lines)
+                self.update_visibility()
         except Exception as exc:
-            if self.overlay:
-                self.overlay.GetDisplayNode().SetVisibility(False)
+            if self.dividers:
+                self.dividers.SetAndObservePolyData(vtk.vtkPolyData())
             self.error(str(exc))
         finally:
             self.updating = False
 
-    def set_visible(self, visible):
-        self.visible = bool(visible)
-        for node in (self.overlay, self.anchors):
-            if node:
-                node.GetDisplayNode().SetVisibility(self.visible)
+    def set_visibility(self, outline, dividers):
+        self.show_outline, self.show_dividers = outline, dividers
+        self.update_visibility()
+
+    def update_visibility(self):
+        if self.lungs:
+            self.lungs.GetDisplayNode().SetVisibility(self.show_outline or self.editor is not None)
+        if self.dividers:
+            self.dividers.GetDisplayNode().SetVisibility(self.show_dividers)
+        if self.anchors:
+            self.anchors.GetDisplayNode().SetVisibility(self.show_dividers or not self.anchors.GetLocked())
 
     def edit_landmarks(self, enabled):
         if self.anchors:
             self.anchors.SetLocked(not enabled)
+            self.update_visibility()
             if enabled:
-                self.anchors.GetDisplayNode().SetVisibility(True)
                 slicer.modules.markups.logic().SetActiveListID(self.anchors)
 
     def open_editor(self):
@@ -211,8 +244,7 @@ class ImagePartition:
         done.connect("clicked()", self.close_editor)
         layout.addWidget(done)
         self.dialog.connect("finished(int)", self.close_editor)
-        self.lungs.GetDisplayNode().SetVisibility(True)
-        self.overlay.GetDisplayNode().SetVisibility(False)
+        self.update_visibility()
         self.dialog.show()
 
     def close_editor(self, *_):
@@ -226,10 +258,7 @@ class ImagePartition:
         if dialog:
             dialog.hide()
             dialog.deleteLater()
-        if self.lungs:
-            self.lungs.GetDisplayNode().SetVisibility(False)
-        if self.overlay:
-            self.overlay.GetDisplayNode().SetVisibility(self.visible)
+        self.update_visibility()
         if self.editor_node is not None:
             slicer.mrmlScene.RemoveNode(self.editor_node)
             self.editor_node = None

@@ -26,8 +26,9 @@ STANDARD = "GBZ 70-2015 + amendment 1"
 QUALITY_GRADES = {1: "优片", 2: "良片", 3: "差片", 4: "废片"}
 DIAGNOSES = ("无尘肺", "壹期", "贰期", "叁期", "未明确")
 GENERAL_DEFECTS = ("无明显缺陷", "曝光不足", "曝光过度", "运动模糊", "体位不正", "吸气不足", "覆盖不全", "伪影", "其他")
-GRADE_34_DEFECTS = ("组织均衡", "照片偏黑", "照片偏白", "灰雾度偏高", "吸气不足",
-                    "肩胛骨未拉出", "噪声", "异物", "电压小于100 kV")
+GRADE_34_DEFECTS = ("组织均衡未关闭", "照片偏黑", "照片偏白", "灰雾度偏高", "吸气不足",
+                    "肩胛骨未拉出", "噪声", "异物", "电压小于100 kV",
+                    "气管轮廓模糊", "心后区肺纹理难以辨认", "两侧肺尖至肋膈角的侧胸壁显示不佳")
 QUALITY_DEFECTS = tuple(dict.fromkeys((*GENERAL_DEFECTS, *GRADE_34_DEFECTS)))
 
 OPACITY_TYPES = tuple("pqrstu")
@@ -107,6 +108,8 @@ def validate_quality(quality, complete=False):
     if complete and grade is None:
         raise ValueError("整片质量尚未评价。")
     defects = value.get("defects", [])
+    if isinstance(defects, list) and "组织均衡" in defects:
+        defects = ["组织均衡未关闭" if d == "组织均衡" else d for d in defects]
     if not isinstance(defects, list) or any(d not in QUALITY_DEFECTS for d in defects):
         raise ValueError("质量缺陷标签无效。")
     if "无明显缺陷" in defects and (len(defects) != 1 or grade != 1):
@@ -312,6 +315,8 @@ class AnnotationStore:
                 raise ValueError("此病例含不支持的旧版标注，无法当作圆形读取。请使用独立的新标注项目；旧数据仍保留。")
             value.setdefault("spatial_annotations", [])
             value.setdefault("quality", {"grade": None, "reason": ""})
+            if "组织均衡" in value["quality"].get("defects", []):
+                value["quality"] = validate_quality(value["quality"])
             value.setdefault("diagnosis", validate_diagnosis(None))
             value.setdefault("partition", None)
             value.setdefault("audio", [])

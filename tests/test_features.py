@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "PneumoconiosisAnno
 from PneumoconiosisLib.assets import resolve_asset
 from PneumoconiosisLib.audio_files import WaveRecording, pending_recordings
 from PneumoconiosisLib.core import AnnotationStore, ZONES, empty_zones, validate_quality
-from PneumoconiosisLib.partition import PARTITION_RULE, zone_map
+from PneumoconiosisLib.partition import PARTITION_RULE, divider_segments, zone_map
 
 
 class FeatureTests(unittest.TestCase):
@@ -81,6 +81,30 @@ class FeatureTests(unittest.TestCase):
                 self.store.save("CXR-0", "r", self.scored, "complete",
                                 diagnosis={"stage": "无尘肺"}, quality={"grade": grade})
 
+    def test_quality_defects_survive_individual_selection_and_legacy_export(self):
+        additions = ["气管轮廓模糊", "心后区肺纹理难以辨认", "两侧肺尖至肋膈角的侧胸壁显示不佳"]
+        for grade in (3, 4):
+            for defect in additions:
+                saved = self.store.save("CXR-1", "r", self.scored, "complete",
+                                        diagnosis={"stage": "无尘肺"}, quality={"grade": grade, "defects": [defect]})
+                self.assertEqual(saved["quality"]["defects"], [defect])
+        saved = self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "无尘肺"},
+                                quality={"grade": 3, "defects": ["组织均衡未关闭", *additions]})
+        saved["quality"]["defects"][0] = "组织均衡"
+        legacy = json.dumps(saved, ensure_ascii=False)
+        with self.store.connection:
+            for table in ("annotations", "revisions"):
+                self.store.connection.execute(f"UPDATE {table} SET payload_json=? WHERE case_id=?", (legacy, "CXR-0"))
+        expected = ["组织均衡未关闭", *additions]
+        self.assertEqual(self.store.get("CXR-0", "r")["quality"]["defects"], expected)
+        bundle = self.store.export(self.directory / "exports", ["CXR-0"]) / "r"
+        package = json.loads((bundle / "r.json").read_text(encoding="utf-8"))
+        self.assertEqual(package["records"][0]["quality"]["defects"], expected)
+        self.assertEqual(package["records"][0]["status"], "complete")
+        self.assertEqual(package["history"][0]["annotation"]["quality"]["defects"][0], "组织均衡")
+        with (bundle / "r.csv").open(encoding="utf-8-sig") as stream:
+            self.assertEqual(next(csv.DictReader(stream))["quality_defects"].split("|"), expected)
+
     def test_six_zones_use_apex_to_dome_and_cover_exactly_the_lung_masks(self):
         labels = zone_map(self.right, self.left, self.landmarks)
         self.assertEqual(labels[29, 25], 1)
@@ -90,6 +114,18 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(labels[32, 75], 5)
         np.testing.assert_array_equal(labels > 0, self.right | self.left)
         self.assertEqual(set(np.unique(labels)), set(range(7)))
+
+    def test_dividers_follow_only_shared_zone_edges_even_across_mask_gaps(self):
+        self.right[29:31, :10] = True
+        self.right[30, 20:25] = False
+        self.left[31:33, 90:] = True
+        self.landmarks["L"]["dome"][1] = 71.5
+        labels = zone_map(self.right, self.left, self.landmarks)
+        self.assertEqual(list(divider_segments(labels, self.landmarks)), [
+            ((-.5, 29.5), (19.5, 29.5)), ((24.5, 29.5), (39.5, 29.5)),
+            ((9.5, 49.5), (39.5, 49.5)), ((59.5, 31.5), (99.5, 31.5)),
+            ((59.5, 51.5), (89.5, 51.5)),
+        ])
 
     def test_manual_landmark_changes_move_the_zone_boundary_without_changing_masks(self):
         before = zone_map(self.right, self.left, self.landmarks)
