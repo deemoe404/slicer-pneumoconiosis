@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "PneumoconiosisAnnotator"))
-from PneumoconiosisLib.core import AnnotationStore, GRADES, GRADE_CODES, ZONES, completion_issues, empty_zones, polygon_issue, validate_complete
+from PneumoconiosisLib.core import AnnotationStore, GRADES, GRADE_CODES, ZONES, completion_issues, empty_zones, freehand_vertex_count, polygon_issue, validate_complete
 
 
 class PersistenceTests(unittest.TestCase):
@@ -281,6 +281,19 @@ class PersistenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.store.save("CXR-0", "r", zones, "complete", spatial_annotations=[shape], quality={"grade": 1, "reason": ""})
         self.assertIsNone(polygon_issue([[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]]))
+
+    def test_freehand_release_clips_only_a_short_invalid_finishing_hook(self):
+        outline = [(0, 0), (22, -8), (43, -6), (55, 9), (58, 24), (49, 42),
+                   (33, 49), (15, 46), (-2, 38), (-11, 24), (-9, 13), (-4, 8), (4, 4)]
+        hooked = outline + [(11, 1), (14, 7)]
+        self.assertIsNotNone(polygon_issue(hooked))
+        self.assertEqual(freehand_vertex_count(hooked, 4), len(outline))
+        self.assertIsNone(polygon_issue(outline))
+        concave = outline + [(12, 4)]
+        self.assertIsNone(polygon_issue(concave))
+        for stroke in (outline, concave, [(0, 0), (40, 40), (0, 40), (40, 0)],
+                       [(0, 0), (8, 8), (0, 8), (8, 0)], [(0, 0), (5, 0)]):
+            self.assertEqual(freehand_vertex_count(stroke, 4), len(stroke))
 
     def test_bad_spatial_coordinate_cannot_overwrite_and_deletion_is_audited(self):
         point = self.spatial("circle", [[100, 200, 0], [120, 240, 0]])

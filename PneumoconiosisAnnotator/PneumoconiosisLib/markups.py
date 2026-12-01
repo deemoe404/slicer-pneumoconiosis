@@ -1,6 +1,7 @@
 """Native Slicer Markups, stored in the source radiograph's pixel coordinates."""
 from __future__ import annotations
 
+import math
 import uuid
 
 import numpy as np
@@ -8,13 +9,14 @@ import qt
 import slicer
 import vtk
 
-from .core import shape_issue
+from .core import freehand_vertex_count, shape_issue
 from .geometry import circle_geometry, measure, measurement_text
 
 
 OPACITY_COLORS = {"p": "#46cfff", "q": "#ffc04a", "r": "#e279ff",
                   "s": "#41de95", "t": "#ff7058", "u": "#8294ff"}
 REGION_TYPES = ("s", "t", "u")
+STROKE_SPACING = 4  # logical screen pixels
 
 
 def _style_markup(display, kind, label):
@@ -254,8 +256,9 @@ class ImageMarkups(qt.QWidget):
                     self.view.setViewCursor(qt.QCursor(qt.Qt.CrossCursor))
                 event.accept()
                 return True
-            if drag or (mouse != qt.QEvent.MouseMove and event.button() == qt.Qt.LeftButton
-                        and event.modifiers() == qt.Qt.NoModifier):
+            if (drag and mouse == qt.QEvent.MouseMove
+                    or mouse != qt.QEvent.MouseMove and event.button() == qt.Qt.LeftButton
+                    and (drag or event.modifiers() == qt.Qt.NoModifier)):
                 ratio = self.view.devicePixelRatioF()
                 pixel = obj.mapTo(self.view, event.pos())
                 xy = [pixel.x() * ratio, (self.view.height - 1 - pixel.y()) * ratio, 0, 1]
@@ -266,7 +269,7 @@ class ImageMarkups(qt.QWidget):
                 inside = (abs(k) <= .001 and -.5 <= i <= self.image["columns"] - .5
                           and -.5 <= j <= self.image["rows"] - .5)
                 # Qt delivers the second press of a rapid pair as a double-click.
-                if mouse in (qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick) and inside:
+                if not drag and mouse in (qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick) and inside:
                     if self.point_type not in REGION_TYPES:
                         node = self._create_node(uuid.uuid4().hex, "opacity_point", self.point_type)
                         node.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
@@ -281,31 +284,36 @@ class ImageMarkups(qt.QWidget):
                         _style_markup(display, "polygon", self.point_type)
                         self.stroke_pixels = []
                 if self.stroke is not None:
-                    pos = np.array([pixel.x(), pixel.y()])
-                    if inside and (not self.stroke_pixels or np.linalg.norm(pos - self.stroke_pixels[-1]) >= 4):
-                        if not self.stroke_pixels or np.linalg.norm(pos - self.stroke_pixels[0]) >= 4:
-                            self.stroke_pixels.append(pos)
-                            self.stroke.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
+                    pos = (pixel.x(), pixel.y())
+                    if inside and (not self.stroke_pixels or
+                                   (math.dist(pos, self.stroke_pixels[-1]) >= STROKE_SPACING and
+                                    math.dist(pos, self.stroke_pixels[0]) >= STROKE_SPACING)):
+                        self.stroke_pixels.append(pos)
+                        self.stroke.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
                     if mouse == qt.QEvent.MouseButtonRelease:
-                        if len(self.stroke_pixels) >= 3:
-                            node = self._create_node(uuid.uuid4().hex, "polygon", self.point_type)
-                            state = node.StartModify()
-                            self.updating = True
-                            try:
-                                for index in range(self.stroke.GetNumberOfControlPoints()):
-                                    xyz = [0.] * 3
-                                    self.stroke.GetNthControlPointPositionWorld(index, xyz)
-                                    node.AddControlPointWorld(vtk.vtkVector3d(*xyz))
-                            finally:
-                                node.EndModify(state)
-                                self.updating = False
-                            self._node_changed(node, None)
-                        self._discard_stroke()
+                        self._finish_region()
                 event.accept()
                 return True
         if obj == self.view and event.type() == qt.QEvent.Resize:
             self._position_labels()
         return False
+
+    def _finish_region(self):
+        count = freehand_vertex_count(self.stroke_pixels, STROKE_SPACING)
+        if count >= 3:
+            node = self._create_node(uuid.uuid4().hex, "polygon", self.point_type)
+            state = node.StartModify()
+            self.updating = True
+            try:
+                for index in range(count):
+                    xyz = [0.0] * 3
+                    self.stroke.GetNthControlPointPositionWorld(index, xyz)
+                    node.AddControlPointWorld(vtk.vtkVector3d(*xyz))
+            finally:
+                node.EndModify(state)
+                self.updating = False
+            self._node_changed(node, None)
+        self.finish()
 
     def capture(self):
         if self.volume is None:

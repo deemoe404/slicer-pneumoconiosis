@@ -334,7 +334,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.deleteMarkupButton.connect("clicked()", self.deleteMarkup)
         selection.addWidget(self.deleteMarkupButton)
         spatial_layout.addLayout(selection)
-        self.spatialHint = qt.QLabel("p/q/r 单击落点，s/t/u 按住左键描画区域。Esc 结束。")
+        self.spatialHint = qt.QLabel("p/q/r 单击落点。s/t/u 按住左键描边，松开即完成。")
         self.spatialHint.setWordWrap(True)
         self.spatialHint.setStyleSheet("color:#7d8899; font-size:11px;")
         spatial_layout.addWidget(self.spatialHint)
@@ -738,6 +738,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                     item = qt.QListWidgetItem("", self.markupList)
                     item.setData(qt.Qt.UserRole, identifier)
             selected_item = None
+            selected_issue = None
             for row, (identifier, node) in enumerate(self.markups.nodes.items()):
                 kind = node.GetAttribute("PneumoconiosisKind")
                 count = node.GetNumberOfDefinedControlPoints()
@@ -748,9 +749,10 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 text = {"circle": "圆形 · ", "polygon": "多边形 · ", "opacity_point": "点 · "}[kind] + node.GetName() + suffix + (" · " + size if size else "")
                 item = self.markupList.item(row)
                 item.setText(text)
-                item.setToolTip(text)
+                item.setToolTip(draft or text)
                 if identifier == self.markups.selected_id:
                     selected_item = item
+                    selected_issue = draft
             self.markupList.setCurrentRow(self.markupList.row(selected_item) if selected_item is not None else -1)
             row_height = max(qt.QFontMetrics(self.markupList.font).height() + 8, self.markupList.sizeHintForRow(0))
             rows = min(5, max(1, self.markupList.count))
@@ -784,9 +786,11 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             if self.markups.editing_point_id:
                 self.spatialHint.setText("拖动选中的点调整位置，Esc 结束。")
             elif placing:
-                self.spatialHint.setText("按住左键沿边界描画，松开闭合区域，Esc 结束。" if self.markups.point_type in REGION_TYPES else "单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
+                self.spatialHint.setText("按住左键沿边界描画，松开即可完成这一处。" if self.markups.point_type in REGION_TYPES else "单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
+            elif selected_issue:
+                self.spatialHint.setText(selected_issue)
             else:
-                self.spatialHint.setText("p/q/r 单击落点，s/t/u 按住左键描画区域。Esc 结束。")
+                self.spatialHint.setText("p/q/r 单击落点。s/t/u 按住左键描边，松开即完成。")
         finally:
             self.spatialUpdating = False
         if hasattr(self, "viewerToolbar"):

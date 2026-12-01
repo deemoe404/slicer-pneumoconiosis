@@ -150,6 +150,29 @@ def polygon_issue(points):
     return None
 
 
+def freehand_vertex_count(points, sample_spacing):
+    """Clip a short overshoot at the closing seam of a newly drawn screen-space stroke."""
+    count = len(points)
+    if count < 4:
+        return count
+    end_gap = math.dist(points[0], points[-1])
+    if end_gap > 6 * sample_spacing:
+        return count
+
+    length = sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+    # A small finishing hook may be clipped, but retain substantial or ambiguous outlines as drawn.
+    budget = min(4 * sample_spacing, 0.1 * length)
+    tail = 0.0
+    for last in range(count - 2, 1, -1):
+        tail += math.dist(points[last], points[last + 1])
+        if tail > budget:
+            break
+        gap = math.dist(points[0], points[last])
+        if gap < end_gap and gap <= 2 * sample_spacing and not polygon_issue(points[:last + 1]):
+            return last + 1 if polygon_issue(points) else count
+    return count
+
+
 def shape_issue(kind, points):
     if kind == "opacity_point":
         return None if len(points) == 1 else "每个小阴影应有一个点。"
