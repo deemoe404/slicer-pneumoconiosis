@@ -7,6 +7,18 @@ GROUP_COLORS = ("#60768c", "#467ca7", "#596fa6", "#7a62a4")
 GROUP_BACKGROUNDS = ("#eef3f7", "#eaf3fb", "#edf0fa", "#f2edf9")
 
 RULER_TINTS = ("#ffffff", "#e5ebf2")
+GROUP_GAP = 6
+
+
+def grade_span(width, start, stop):
+    """Visible edges of grades [start, stop) on the slider's native 12-step grid."""
+    left = round(width * start / len(GRADES))
+    right = round(width * stop / len(GRADES))
+    if start and start % 3 == 0:
+        left += GROUP_GAP // 2
+    if stop < len(GRADES) and stop % 3 == 0:
+        right -= GROUP_GAP // 2
+    return left, right
 
 
 class ClickToSetStyle(qt.QProxyStyle):
@@ -57,16 +69,13 @@ class GradeRuler(qt.QWidget):
 
     def align(self):
         origin = self.mapFromGlobal(self.slider.mapToGlobal(qt.QPoint(0, 0))).x()
-        step = self.slider.width / len(GRADES)
         for group, (band, heading) in enumerate(zip(self.bands, self.headings)):
-            x = origin + round(step * group * 3)
-            width = round(step * (group + 1) * 3) - round(step * group * 3) - 2
-            band.setGeometry(x, 0, width, 23)
-            heading.setGeometry(x, 1, width, 21)
+            left, right = grade_span(self.slider.width, group * 3, (group + 1) * 3)
+            band.setGeometry(origin + left, 0, right - left, 23)
+            heading.setGeometry(origin + left, 1, right - left, 21)
         for index, label in enumerate(self.labels):
-            x = origin + round(step * index)
-            width = round(step * (index + 1)) - round(step * index)
-            label.setGeometry(x, 25, width, 23)
+            left, right = grade_span(self.slider.width, index, index + 1)
+            label.setGeometry(origin + left, 25, right - left, 23)
 
 
 class GradeSlider(qt.QWidget):
@@ -129,16 +138,22 @@ class GradeSlider(qt.QWidget):
         if width == self._track_width:
             return
         self._track_width = width
-        stops = []
-        for cell in range(len(GRADES)):
-            start, end = cell / len(GRADES), (cell + 1) / len(GRADES)
+        # Expose the panel through the group gaps while keeping one keyboard and drag target.
+        track = qt.QRegion()
+        for start in range(0, len(GRADES), 3):
+            left, right = grade_span(width, start, start + 3)
+            track = track.united(qt.QRegion(left, 0, right - left, self.slider.height))
+        self.slider.setMask(track)
+        stops = [f"stop:0 {RULER_TINTS[0]}"]
+        for cell in range(1, len(GRADES)):
+            boundary = round(width * cell / len(GRADES))
+            inset = GROUP_GAP // 2 if cell % 3 == 0 else 0
+            start = (boundary - inset - 1) / width
+            end = (boundary + inset + (1 if inset else 0)) / width
+            previous = RULER_TINTS[((cell - 1) // 3) % 2]
             background = RULER_TINTS[(cell // 3) % 2]
-            if cell:
-                line = "#778ba4" if cell % 3 == 0 else "#b9c4d1"
-                line_end = start + (2 if cell % 3 == 0 else 1) / width
-                stops.extend((f"stop:{start:.6f} {line}", f"stop:{line_end:.6f} {line}"))
-                start = line_end + .00001
-            stops.extend((f"stop:{start:.6f} {background}", f"stop:{end - .00001:.6f} {background}"))
+            stops.extend((f"stop:{start - .00001:.6f} {previous}", f"stop:{start:.6f} #aebbc9",
+                          f"stop:{end:.6f} #aebbc9", f"stop:{end + .00001:.6f} {background}"))
         # A one-cell-wide handle puts each integer value at its cell's centre.
         handle_width = max(12, round(width / len(GRADES)))
         self.slider.setStyleSheet("""
@@ -169,11 +184,10 @@ class GradeSlider(qt.QWidget):
         self.selectionMark.setVisible(value in GRADES)
         if value in GRADES:
             index = GRADES.index(value)
-            step = self.slider.width / len(GRADES)
-            left = round(index * step)
+            left, right = grade_span(self.slider.width, index, index + 1)
             self.selectionMark.setGeometry(left, (self.slider.height - 22) // 2,
-                                           round((index + 1) * step) - left, 22)
-            group = GRADES.index(value) // 3
+                                           right - left, 22)
+            group = index // 3
             color, background = GROUP_COLORS[group], GROUP_BACKGROUNDS[group]
         else:
             color, background = ("#aa5555", "#fbefef") if value == "unread" else ("#68788c", "#edf1f5")
