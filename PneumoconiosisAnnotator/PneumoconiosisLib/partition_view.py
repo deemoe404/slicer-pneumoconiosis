@@ -10,8 +10,7 @@ import vtk
 
 from .partition import ZONE_LABELS, zone_map
 
-COLORS = ((.24, .75, 1.0), (.3, .85, .65), (.95, .78, .28),
-          (.62, .55, 1.0), (.95, .5, .5), (.95, .65, .3))
+OUTLINE_COLOR = (.82, .82, .82)
 ANCHORS = (("R", "apex", "R-A"), ("R", "dome", "R-D"), ("L", "apex", "L-A"), ("L", "dome", "L-D"))
 
 
@@ -54,14 +53,14 @@ class ImagePartition:
         try:
             self.lungs = self._segmentation("肺野 · " + volume.GetName())
             segmentation = self.lungs.GetSegmentation()
-            for identifier, name, color in (("R", "患者右肺", COLORS[0]), ("L", "患者左肺", COLORS[3])):
-                segmentation.AddEmptySegment(identifier, name, color)
+            for identifier, name in (("R", "患者右肺"), ("L", "患者左肺")):
+                segmentation.AddEmptySegment(identifier, name, OUTLINE_COLOR)
             for identifier, mask in zip(("R", "L"), assets.lungs(state["masks"])):
                 slicer.util.updateSegmentBinaryLabelmapFromArray(mask[None].astype(np.uint8), self.lungs, identifier, volume)
             self.lungs.GetDisplayNode().SetVisibility(False)
             self.overlay = self._segmentation("六肺区 · " + volume.GetName())
-            for (label, name), color in zip(ZONE_LABELS.items(), COLORS):
-                self.overlay.GetSegmentation().AddEmptySegment(name, name, color)
+            for name in ZONE_LABELS.values():
+                self.overlay.GetSegmentation().AddEmptySegment(name, name, OUTLINE_COLOR)
             self.anchors = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsFiducialNode", "肺尖与膈顶")
             self.anchors.SetMaximumNumberOfControlPoints(4)
             self.anchors.SetRequiredNumberOfControlPoints(4)
@@ -76,9 +75,10 @@ class ImagePartition:
             self.anchors.SetFixedNumberOfControlPoints(True)
             display = self.anchors.GetDisplayNode()
             display.AddViewNodeID(slicer.app.layoutManager().sliceWidget("Red").mrmlSliceNode().GetID())
-            display.SetSelectedColor(.95, .85, .35)
-            display.SetActiveColor(1.0, .25, .25)
-            display.SetGlyphScale(2.2)
+            display.SetColor(*OUTLINE_COLOR)
+            display.SetSelectedColor(*OUTLINE_COLOR)
+            display.SetActiveColor(1., 1., 1.)
+            display.SetGlyphScale(1.)
             display.SetTextScale(1.7)
             self.anchors.SetLocked(True)
             self.observers = [
@@ -96,7 +96,7 @@ class ImagePartition:
         node.SetAttribute("PneumoconiosisCaseID", self.volume.GetName())
         display = node.GetDisplayNode()
         display.AddViewNodeID(slicer.app.layoutManager().sliceWidget("Red").mrmlSliceNode().GetID())
-        display.SetOpacity2DFill(.10)
+        display.SetOpacity2DFill(0.)
         display.SetOpacity2DOutline(.85)
         return node
 

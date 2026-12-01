@@ -20,7 +20,7 @@ from PneumoconiosisLib.core import (
     AnnotationStore, GRADES, ZONES, ZONE_NAMES, completion_issues, file_sha256, shape_issue, scan_cases,
     validate_complete, validate_reader, validate_spatial,
 )
-from PneumoconiosisLib.markups import ImageMarkups, POINT_COLORS
+from PneumoconiosisLib.markups import ImageMarkups, OPACITY_COLORS, REGION_TYPES
 from PneumoconiosisLib.features import CaseFeatures
 from PneumoconiosisLib.core import OPACITY_TYPES, validate_quality
 from PneumoconiosisLib.partition import validate_partition
@@ -296,8 +296,11 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.pointButtons = {}
         for index, label in enumerate(OPACITY_TYPES):
             button = qt.QToolButton()
-            if label in POINT_COLORS:
-                button.setStyleSheet(f"QToolButton {{border-bottom:3px solid {POINT_COLORS[label]};}} QToolButton:checked {{background:#658099;}}")
+            swatch = qt.QPixmap(10, 10)
+            swatch.fill(qt.QColor(OPACITY_COLORS[label]))
+            button.setIcon(qt.QIcon(swatch))
+            button.setIconSize(swatch.size())
+            button.setToolButtonStyle(qt.Qt.ToolButtonTextBesideIcon)
             button.setText(label)
             button.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Fixed)
             button.setCheckable(True)
@@ -769,7 +772,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             self.finishMarkupButton.setEnabled(active and (placing or (selected is not None and
                 (selected.GetAttribute("PneumoconiosisKind") == "polygon" or (not point and selected.GetNumberOfDefinedControlPoints() < 2)))))
             if placing:
-                self.spatialHint.setText("按住左键沿边界描画，松开闭合区域，Esc 结束。" if self.markups.point_type in ("s", "t", "u") else "单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
+                self.spatialHint.setText("按住左键沿边界描画，松开闭合区域，Esc 结束。" if self.markups.point_type in REGION_TYPES else "单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
             else:
                 self.spatialHint.setText("p/q/r 单击落点，s/t/u 按住左键描画区域。Esc 结束。")
         finally:

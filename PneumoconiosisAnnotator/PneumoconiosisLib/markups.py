@@ -12,7 +12,29 @@ from .core import shape_issue
 from .geometry import circle_geometry, measure, measurement_text
 
 
-POINT_COLORS = {"p": "#46cfff", "q": "#ffc04a", "r": "#e279ff"}
+OPACITY_COLORS = {"p": "#46cfff", "q": "#ffc04a", "r": "#e279ff",
+                  "s": "#41de95", "t": "#ff7058", "u": "#8294ff"}
+REGION_TYPES = ("s", "t", "u")
+
+
+def _style_markup(display, kind, label):
+    """Apply the image style and report whether color identifies the opacity type."""
+    opacity = (kind == "opacity_point" and label in OPACITY_COLORS
+               or kind == "polygon" and label in REGION_TYPES)
+    if opacity:
+        color = qt.QColor(OPACITY_COLORS[label])
+        rgb = (color.redF(), color.greenF(), color.blueF())
+        display.SetSelectedColor(*rgb)
+        display.SetActiveColor(*rgb)
+        display.SetGlyphScale(.42 if kind == "opacity_point" else .28)
+        display.SetLineThickness(.8)
+    else:
+        display.SetSelectedColor(*((.35, .85, 1.) if kind == "circle" else (1., .78, .25)))
+        display.SetActiveColor(1., .35, .4)
+        display.SetGlyphScale(1.5)
+        display.SetLineThickness(.2)
+    display.SetColor(*display.GetSelectedColor())
+    return opacity
 
 
 class ImageMarkups(qt.QWidget):
@@ -120,15 +142,11 @@ class ImageMarkups(qt.QWidget):
             node.GetNthMeasurement(index).SetEnabled(False)
         display = node.GetDisplayNode()
         display.AddViewNodeID(slicer.app.layoutManager().sliceWidget("Red").mrmlSliceNode().GetID())
-        display.SetSelectedColor(*( (0.35, 0.85, 1.0) if kind == "circle" else (1.0, 0.78, 0.25) ))
-        display.SetColor(*display.GetSelectedColor())
-        display.SetActiveColor(1.0, 0.35, 0.4)
-        display.SetGlyphScale(1.5)
+        _style_markup(display, kind, label)
         display.SetTextScale(1.7)
         display.SetPointLabelsVisibility(False)
         display.SetPropertiesLabelVisibility(False)
         display.SetFillOpacity(0.08)
-        display.SetLineThickness(0.2)
         self.nodes[identifier] = node
         label_widget = qt.QLabel(self.view)
         label_widget.setAttribute(qt.Qt.WA_TransparentForMouseEvents)
@@ -146,14 +164,11 @@ class ImageMarkups(qt.QWidget):
             self.labels[identifier].hide()
         for record in records:
             identifier, points = record["id"], record["points_ijk"]
-            if record["kind"] == "opacity_point":
-                display = self.nodes[identifier].GetDisplayNode()
-                color = qt.QColor(POINT_COLORS.get(record["label"], "#ffcf65"))
-                rgb = (color.redF(), color.greenF(), color.blueF())
-                display.SetSelectedColor(*rgb)
-                display.SetColor(*rgb)
-                display.SetActiveColor(*rgb)
-                display.SetGlyphScale(0.7 if record["label"] in POINT_COLORS else 1.5)
+            display = self.nodes[identifier].GetDisplayNode()
+            if _style_markup(display, record["kind"], record["label"]):
+                self.labels[identifier].clear()
+                self.labels[identifier].hide()
+                continue
             valid = not shape_issue(record["kind"], points)
             size = measurement_text(measure(record["kind"], points, self.image)) if valid else "草稿"
             self.labels[identifier].setText(record["label"] + (" · " + size if size else ""))
@@ -200,8 +215,8 @@ class ImageMarkups(qt.QWidget):
         inverse.Invert()
         ratio = self.view.devicePixelRatioF()
         for record in self.capture():
-            if record["kind"] == "opacity_point" and record["label"] in POINT_COLORS:
-                self.labels[record["id"]].hide()
+            label = self.labels[record["id"]]
+            if not label.text:
                 continue
             points = record["points_ijk"]
             anchor = [max(p[0] for p in points), min(p[1] for p in points), 0, 1]
@@ -210,7 +225,6 @@ class ImageMarkups(qt.QWidget):
                 anchor = [center[0] + radii[0], center[1] - radii[1], 0, 1]
             xy = inverse.MultiplyPoint(matrix.MultiplyPoint(anchor))
             x, y = xy[0] / ratio + 8, self.view.height - xy[1] / ratio - 22
-            label = self.labels[record["id"]]
             label.setVisible(0 <= x < self.view.width and 0 <= y < self.view.height)
             label.move(round(min(x, self.view.width - label.width)), round(max(0, y)))
             label.raise_()
@@ -237,7 +251,7 @@ class ImageMarkups(qt.QWidget):
                 inside = (abs(k) <= .001 and -.5 <= i <= self.image["columns"] - .5
                           and -.5 <= j <= self.image["rows"] - .5)
                 if mouse == qt.QEvent.MouseButtonPress and inside:
-                    if self.point_type in POINT_COLORS:
+                    if self.point_type not in REGION_TYPES:
                         node = self._create_node(uuid.uuid4().hex, "opacity_point", self.point_type)
                         node.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
                     else:
@@ -248,7 +262,7 @@ class ImageMarkups(qt.QWidget):
                         display.AddViewNodeID(self.slice.GetID())
                         display.SetPointLabelsVisibility(False)
                         display.SetPropertiesLabelVisibility(False)
-                        display.SetGlyphScale(.4)
+                        _style_markup(display, "polygon", self.point_type)
                         self.stroke_pixels = []
                 if self.stroke is not None:
                     pos = np.array([event.x(), event.y()])
