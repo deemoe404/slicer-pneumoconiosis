@@ -58,7 +58,13 @@ jobs:
         run: '& .\.venv\Scripts\python.exe scripts/build_windows_installer.py'
 
       - name: Free the build-only virtual environment
-        run: Remove-Item .venv -Recurse -Force
+        run: |
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            cmd.exe /d /c 'rmdir /s /q .venv'
+            if (-not (Test-Path -LiteralPath .venv)) { exit 0 }
+            if ($attempt -lt 5) { Start-Sleep -Seconds 3 }
+          }
+          throw 'Could not remove the build-only .venv directory before installation verification.'
 
       - name: Verify offline installation, GUI, backend, reinstall and uninstall
         run: '& .\local-data\windows-build\PneumoconiosisAnnotator\runtime\python\python.exe -I -B -X utf8 scripts/test_windows_installer.py'
