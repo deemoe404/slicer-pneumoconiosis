@@ -26,10 +26,16 @@ STANDARD = "GBZ 70-2015 + amendment 1"
 QUALITY_GRADES = {1: "优片", 2: "良片", 3: "差片", 4: "废片"}
 DIAGNOSES = ("无尘肺", "壹期", "贰期", "叁期", "未明确")
 GENERAL_DEFECTS = ("无明显缺陷", "曝光不足", "曝光过度", "运动模糊", "体位不正", "吸气不足", "覆盖不全", "伪影", "其他")
-GRADE_34_DEFECTS = ("组织均衡未关闭", "照片偏黑", "照片偏白", "灰雾度偏高", "吸气不足",
-                    "肩胛骨未拉出", "噪声", "异物", "电压小于100 kV",
-                    "气管轮廓模糊", "心后区肺纹理难以辨认", "两侧肺尖至肋膈角的侧胸壁显示不佳")
-QUALITY_DEFECTS = tuple(dict.fromkeys((*GENERAL_DEFECTS, *GRADE_34_DEFECTS)))
+QUALITY_DEFECT_COLUMNS = (
+    ("曝光与处理", ("照片偏黑", "照片偏白", "灰雾度偏高", "电压小于100 kV", "组织均衡未关闭")),
+    ("体位与吸气", ("胸锁关节不对称", "肩胛骨未拉出", "吸气不足")),
+    ("清晰度与干扰", ("模糊", "噪声", "异物")),
+)
+GRADE_34_DEFECTS = tuple(name for _, column in QUALITY_DEFECT_COLUMNS for name in column)
+RETIRED_DEFECTS = ("气管轮廓模糊", "心后区肺纹理难以辨认", "两侧肺尖至肋膈角的侧胸壁显示不佳")
+# Keep the saved/CSV order independent of the arrangement of checkboxes.
+QUALITY_DEFECTS = (*GENERAL_DEFECTS, "组织均衡未关闭", "照片偏黑", "照片偏白", "灰雾度偏高",
+                   "肩胛骨未拉出", "噪声", "异物", "电压小于100 kV", *RETIRED_DEFECTS, "模糊", "胸锁关节不对称")
 
 OPACITY_TYPES = tuple("pqrstu")
 POINT_KIND_BY_LABEL = {**dict.fromkeys(OPACITY_TYPES, "opacity_point"), "异物": "foreign_body_point"}
@@ -101,20 +107,35 @@ def validate_complete(zones):
         raise ValueError("尚未评价：" + "、".join(unread))
 
 
-def validate_quality(quality, complete=False):
+def has_foreign_body(spatial):
+    return any(item.get("kind") == "foreign_body_point" for item in (spatial or ()))
+
+
+def current_reading_status(record):
+    if (record["status"] == "complete" and (record.get("quality") or {}).get("grade") not in (3, 4)
+            and has_foreign_body(record.get("spatial_annotations", []))):
+        return "draft"
+    return record["status"]
+
+
+def validate_quality(quality, complete=False, *, foreign_body=False):
     value = quality or {"grade": None, "reason": ""}
     grade, reason = value.get("grade"), str(value.get("reason", "")).strip()
     if grade is not None and (type(grade) is not int or grade not in QUALITY_GRADES):
         raise ValueError("整片质量请选择 1–4 级，或保留未评。")
     if len(reason) > 2000:
         raise ValueError("质量缺陷说明最多 2000 字。")
-    if complete and grade is None:
-        raise ValueError("整片质量尚未评价。")
     defects = value.get("defects", [])
     if isinstance(defects, list) and "组织均衡" in defects:
         defects = ["组织均衡未关闭" if d == "组织均衡" else d for d in defects]
     if not isinstance(defects, list) or any(d not in QUALITY_DEFECTS for d in defects):
         raise ValueError("质量缺陷标签无效。")
+    if foreign_body:
+        if grade in (1, 2):
+            grade = None
+        defects = [d for d in defects if d != "无明显缺陷"] + ["异物"]
+    if complete and grade is None:
+        raise ValueError("已标注异物，请选择差片或废片。" if foreign_body else "整片质量尚未评价。")
     if "无明显缺陷" in defects and (len(defects) != 1 or grade != 1):
         raise ValueError("无明显缺陷只适用于1级，且不能与其他缺陷同时选择。")
     if complete and grade in (3, 4) and not defects:
@@ -305,7 +326,7 @@ def completion_issues(zones, quality, spatial, partition, image, diagnosis=None)
     for area, validate in (
         ("diagnosis", lambda: validate_diagnosis(diagnosis, complete=True)),
         ("ratings", lambda: validate_complete(zones)),
-        ("quality", lambda: validate_quality(quality, complete=True)),
+        ("quality", lambda: validate_quality(quality, complete=True, foreign_body=has_foreign_body(spatial))),
         ("spatial", lambda: validate_spatial(spatial, image, complete=True)),
         ("partition", lambda: validate_partition_confirmation(partition)),
     ):
@@ -377,8 +398,10 @@ class AnnotationStore:
                 raise ValueError("此病例含不支持的旧版标注，无法当作圆形读取。请使用独立的新标注项目；旧数据仍保留。")
             value.setdefault("spatial_annotations", [])
             value.setdefault("quality", {"grade": None, "reason": ""})
-            if "组织均衡" in value["quality"].get("defects", []):
-                value["quality"] = validate_quality(value["quality"])
+            foreign_body = has_foreign_body(value["spatial_annotations"])
+            if foreign_body or "组织均衡" in value["quality"].get("defects", []):
+                value["quality"] = validate_quality(value["quality"], foreign_body=foreign_body)
+            value["status"] = current_reading_status(value)
             value.setdefault("diagnosis", validate_diagnosis(None))
             value.setdefault("partition", None)
             value.setdefault("audio", [])
@@ -396,7 +419,6 @@ class AnnotationStore:
             raise ValueError("无效的病例状态。")
         if status == "complete":
             validate_complete(zones)
-        quality = validate_quality(quality)
         diagnosis = validate_diagnosis(diagnosis)
         case_row = self.connection.execute("SELECT metadata_json FROM cases WHERE case_id=?", (case_id,)).fetchone()
         if not case_row:
@@ -405,6 +427,8 @@ class AnnotationStore:
         image = {k: metadata[k] for k in ("columns", "rows")}
         image["measurement_scale"] = metadata.get("measurement_scale", measurement_scale({}))
         spatial = validate_spatial(spatial_annotations or [], image, complete=status == "complete")
+        foreign_body = has_foreign_body(spatial)
+        quality = validate_quality(quality, foreign_body=foreign_body)
         from .audio_files import validate_audio
         audio = validate_audio(audio or [], self.directory)
         if any(not a["path"].startswith(f"assets/audio/{case_id}/{reader}/") for a in audio):
@@ -417,7 +441,7 @@ class AnnotationStore:
             if partition["state"] == "confirmed" and partition.get("confirmed_by") != reader:
                 raise ValueError("分区确认不属于当前读者，请由当前读者重新确认。")
         record_version = 9 if any(z.get("large_opacity") for z in zones.values()) else 7
-        if any(item["kind"] == "foreign_body_point" for item in spatial):
+        if foreign_body:
             record_version = 10
         payload = {"schema_version": record_version, "standard": STANDARD, "case_id": case_id, "reader_id": reader,
                    "zones": zones, "status": status, "display": display or {},
@@ -440,7 +464,7 @@ class AnnotationStore:
                     old["display"] = payload["display"]
                     encoded = json.dumps(old, ensure_ascii=False, sort_keys=True, allow_nan=False)
                 else:
-                    validate_quality(quality, complete=True)
+                    validate_quality(quality, complete=True, foreign_body=foreign_body)
                     validate_diagnosis(diagnosis, complete=True)
             if not row or row[0] != encoded:
                 self.connection.execute("INSERT OR REPLACE INTO annotations VALUES (?, ?, ?, ?)", (case_id, reader, encoded, timestamp))
@@ -462,7 +486,7 @@ class AnnotationStore:
         for case_id, payload in rows:
             if case_id in active:
                 value = json.loads(payload)
-                result[case_id] = value["status"]
+                result[case_id] = current_reading_status(value)
         return result
 
     def recover_audio(self):

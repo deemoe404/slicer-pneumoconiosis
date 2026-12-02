@@ -200,7 +200,8 @@ class LabelmeTests(unittest.TestCase):
         self.store = AnnotationStore(self.directory / "project")
         saved = self.store.get(case_id, reader)
         self.assertEqual(saved["schema_version"], 10)
-        self.assertEqual(saved["quality"]["defects"], [])
+        self.assertIsNone(saved["quality"]["grade"])
+        self.assertEqual(saved["quality"]["defects"], ["异物"])
         native = self.store.export(self.directory / "exports", [case_id]) / reader
         with (native / (reader + "-spatial.csv")).open(encoding="utf-8-sig") as stream:
             rows = list(csv.DictReader(stream))

@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import uuid
 
 import numpy as np
 
@@ -82,20 +83,20 @@ class FeatureTests(unittest.TestCase):
                                 diagnosis={"stage": "无尘肺"}, quality={"grade": grade})
 
     def test_quality_defects_survive_individual_selection_and_legacy_export(self):
-        additions = ["气管轮廓模糊", "心后区肺纹理难以辨认", "两侧肺尖至肋膈角的侧胸壁显示不佳"]
+        retired = ["气管轮廓模糊", "心后区肺纹理难以辨认", "两侧肺尖至肋膈角的侧胸壁显示不佳"]
         for grade in (3, 4):
-            for defect in additions:
+            for defect in ["模糊", "胸锁关节不对称", *retired]:
                 saved = self.store.save("CXR-1", "r", self.scored, "complete",
                                         diagnosis={"stage": "无尘肺"}, quality={"grade": grade, "defects": [defect]})
                 self.assertEqual(saved["quality"]["defects"], [defect])
         saved = self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "无尘肺"},
-                                quality={"grade": 3, "defects": ["组织均衡未关闭", *additions]})
+                                quality={"grade": 3, "defects": ["组织均衡未关闭", *retired]})
         saved["quality"]["defects"][0] = "组织均衡"
         legacy = json.dumps(saved, ensure_ascii=False)
         with self.store.connection:
             for table in ("annotations", "revisions"):
                 self.store.connection.execute(f"UPDATE {table} SET payload_json=? WHERE case_id=?", (legacy, "CXR-0"))
-        expected = ["组织均衡未关闭", *additions]
+        expected = ["组织均衡未关闭", *retired]
         self.assertEqual(self.store.get("CXR-0", "r")["quality"]["defects"], expected)
         bundle = self.store.export(self.directory / "exports", ["CXR-0"]) / "r"
         package = json.loads((bundle / "r.json").read_text(encoding="utf-8"))
@@ -104,6 +105,29 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(package["history"][0]["annotation"]["quality"]["defects"][0], "组织均衡")
         with (bundle / "r.csv").open(encoding="utf-8-sig") as stream:
             self.assertEqual(next(csv.DictReader(stream))["quality_defects"].split("|"), expected)
+
+    def test_foreign_body_requires_reader_to_choose_poor_or_unusable(self):
+        point = {"id": uuid.uuid4().hex, "kind": "foreign_body_point", "label": "异物", "points_ijk": [[1, 2, 0]]}
+        for grade in (1, 2, None):
+            with self.assertRaisesRegex(ValueError, "差片或废片"):
+                self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "无尘肺"},
+                                spatial_annotations=[point], quality={"grade": grade})
+        for grade in (3, 4):
+            current = self.store.save("CXR-0", "r", self.scored, "complete", diagnosis={"stage": "无尘肺"},
+                                      spatial_annotations=[point], quality={"grade": grade, "defects": ["模糊"]})
+            self.assertEqual(set(current["quality"]["defects"]), {"异物", "模糊"})
+
+        # Earlier versions permitted a completed superior-quality reading with a marked point.
+        current["quality"] = {"grade": 1, "defects": ["无明显缺陷"], "reason": "原说明"}
+        legacy = json.dumps(current, ensure_ascii=False)
+        with self.store.connection:
+            for table in ("annotations", "revisions"):
+                self.store.connection.execute(f"UPDATE {table} SET payload_json=? WHERE case_id=?", (legacy, "CXR-0"))
+        snapshot = self.store.export_snapshot(["CXR-0"])["packages"][0]
+        self.assertEqual(snapshot["records"][0]["quality"], {"grade": None, "defects": ["异物"], "reason": "原说明"})
+        self.assertEqual(snapshot["records"][0]["reading_state"], "draft")
+        self.assertEqual(snapshot["history"][-1]["annotation"]["quality"], current["quality"])
+        self.assertEqual(self.store.completion(["CXR-0"], "r"), {"CXR-0": "draft"})
 
     def test_six_zones_use_apex_to_dome_and_cover_exactly_the_lung_masks(self):
         labels = zone_map(self.right, self.left, self.landmarks)

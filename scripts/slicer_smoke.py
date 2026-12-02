@@ -74,8 +74,8 @@ def run():
               "empty optional partition, geometry and audio stay green without becoming required")
         check(all(control.slider.minimum == 0 and control.slider.maximum == 11 and control.slider.singleStep == 1
                   for control in w.gradeSliders.values()), "each lung zone has exactly twelve discrete slider grades")
-        check(w.features.qualityChoices.value is None and len(w.features.qualityChoices.buttons) == 5,
-              "quality exposes all four grades and unread as radio choices")
+        check(w.features.qualityChoices.value is None and set(w.features.qualityChoices.buttons) == {1, 2, 3, 4},
+              "quality initially has four unselected grade choices")
         events(.2)
         check([label.text for label in w.gradeRuler.labels] == ["−", "0", "1", "0", "1", "2", "1", "2", "3", "2", "3", "+"]
               and all(a.geometry.right() < b.geometry.left() for a, b in zip(w.gradeRuler.labels, w.gradeRuler.labels[1:])),
@@ -178,13 +178,13 @@ def run():
             rate(w, zone, GRADES[i])
         check([w.gradeSliders[zone].value for zone in ZONES] == list(GRADES[:6]), "the six lung-zone sliders remain independent")
         first_id = w.cases[0]["case_id"]
-        for grade in (1, 2, 3, 4, None, 1):
+        for grade in (1, 2, 3, 4, 1):
             w.features.qualityChoices.buttons[grade].click()
             assert w.features.qualityChoices.value == grade
             assert sum(button.isChecked() for button in w.features.qualityChoices.buttons.values()) == 1
         events(.65)
         check(w.store.get(first_id, "reader-01")["quality"]["grade"] == 1,
-              "quality radio choices, including clearing back to unread, autosave without changing the six ratings")
+              "quality radio choices autosave without changing the six ratings")
         saved = w.store.get(first_id, "reader-01")
         check("note" not in saved, "new records contain no text note field")
         w.features.stage.buttons["无尘肺"].click()

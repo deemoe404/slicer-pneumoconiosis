@@ -97,7 +97,7 @@ def check_segmentation(w, output, check, events):
     mouse(f.qualityChoices.buttons[3 if original_grade != 3 else 2])
     check(f.qualityChoices.value != original_grade, "normal clicks work again after segmentation failure")
     f.qualityChoices.set_value(original_grade)
-    f.changed()
+    f.grade_changed()
     w.flushSave()
 
     worker_type = features.Worker

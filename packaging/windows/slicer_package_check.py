@@ -147,7 +147,7 @@ try:
     w.fitImage()
     REPORT["chinese_text"] = check_language(w, OUT / "language-check", check, events)
     REPORT["references"] = check_reference_view(w, OUT / "reference-check", check, events)
-    from PneumoconiosisLib.core import GRADES
+    from PneumoconiosisLib.core import GRADES, GRADE_34_DEFECTS
     check([label.text for label in w.gradeRuler.headings] == ["0", "1", "2", "3"]
           and [label.text for label in w.gradeRuler.labels] == ["−", "0", "1", "0", "1", "2", "1", "2", "3", "2", "3", "+"],
           "installed rating ruler groups all twelve grades into four major levels")
@@ -219,8 +219,10 @@ try:
           "installed LabelMe export pairs original-size PNG with the saved circle")
     w.deleteMarkupButton.click()
     w.features.qualityChoices.buttons[2].click()
-    check(not w.features.reason.isVisible() and not any(box.isVisible() for box in w.features.defects.values()),
-          "good-quality grade needs only the grade selection")
+    check(w.features.reason.isVisible() and not w.features.reason.isEnabled()
+          and all(w.features.defects[name].isVisible() and not w.features.defects[name].isEnabled()
+                  for name in GRADE_34_DEFECTS),
+          "good-quality grade leaves the full defect checklist and notes visible and disabled")
     w.features.stage.buttons["无尘肺"].click()
     for slider in w.gradeSliders.values():
         slider.set_value("0/0")

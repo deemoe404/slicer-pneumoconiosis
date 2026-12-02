@@ -12,7 +12,7 @@ import qt
 import slicer
 
 from .assets import resolve_asset
-from .core import GRADE_34_DEFECTS, QUALITY_DEFECTS, QUALITY_GRADES, utc_now
+from .core import GRADE_34_DEFECTS, QUALITY_DEFECT_COLUMNS, QUALITY_DEFECTS, QUALITY_GRADES, has_foreign_body, utc_now
 from .partition import validate_partition
 from .partition_view import ImagePartition
 from .workers import Worker
@@ -35,7 +35,7 @@ class CaseFeatures:
         self.qualityWidget = qt.QGroupBox("整片质量")
         layout = qt.QVBoxLayout(self.qualityWidget)
         layout.setSpacing(3)
-        options = [(None, "未评"), *((grade, f"{grade} {name}") for grade, name in QUALITY_GRADES.items())]
+        options = [(grade, f"{grade} {name}") for grade, name in QUALITY_GRADES.items()]
         self.qualityChoices = RadioChoices(self.qualityWidget, options, self.grade_changed)
         row = qt.QHBoxLayout()
         row.setSpacing(4)
@@ -46,6 +46,7 @@ class CaseFeatures:
         layout.addLayout(row)
 
         self.defects = {}
+        self.foreign_body_marked = False
         self.quality_detail_group = None
         self.quality_detail_drafts = {}
         self.defectGrid = qt.QGridLayout()
@@ -53,7 +54,21 @@ class CaseFeatures:
             box = qt.QCheckBox(name, self.qualityWidget)
             box.connect("clicked(bool)", lambda checked, name=name: self.defect_changed(name, checked))
             self.defects[name] = box
+        self.columnHeadings = []
+        for column, (title, names) in enumerate(QUALITY_DEFECT_COLUMNS):
+            heading = qt.QLabel(title)
+            heading.setStyleSheet("QLabel {font-weight:600;} QLabel:enabled {color:#465563;}")
+            self.columnHeadings.append(heading)
+            self.defectGrid.addWidget(heading, 0, column)
+            self.defectGrid.setColumnStretch(column, 1)
+            for row, name in enumerate(names, 1):
+                self.defectGrid.addWidget(self.defects[name], row, column)
         layout.addLayout(self.defectGrid)
+        self.legacyHeading = qt.QLabel("既往已选")
+        layout.addWidget(self.legacyHeading)
+        for name, box in self.defects.items():
+            if name not in GRADE_34_DEFECTS:
+                layout.addWidget(box)
         self.reason = qt.QLineEdit()
         self.reason.setMaxLength(2000)
         self.reason.connect("textEdited(QString)", self.changed)
@@ -135,22 +150,34 @@ class CaseFeatures:
         self.audioTimer.connect("timeout()", self.recording_time)
 
     def show_defects(self, grade):
-        names = GRADE_34_DEFECTS if grade in (3, 4) else ()
-        # Keep previously recorded options accessible until the reader removes them.
-        visible = (*names, *(n for n, box in self.defects.items() if n not in names and box.isChecked()))
+        editable = grade in (3, 4)
+        for heading in self.columnHeadings:
+            heading.setEnabled(editable)
         for name, box in self.defects.items():
-            self.defectGrid.removeWidget(box)
-            box.setVisible(name in visible)
-        self.reason.setVisible(bool(visible or self.reason.text))
-        other_required = grade in (3, 4) and "其他" in visible
+            box.setVisible(name in GRADE_34_DEFECTS or box.isChecked())
+            box.setEnabled(editable and not (name == "异物" and self.foreign_body_marked))
+        self.legacyHeading.setVisible(any(box.isChecked() for name, box in self.defects.items() if name not in GRADE_34_DEFECTS))
+        self.legacyHeading.setEnabled(editable)
+        for value in (1, 2):
+            self.qualityChoices.buttons[value].setEnabled(not self.foreign_body_marked)
+        self.reason.setEnabled(editable)
+        other_required = editable and self.defects["其他"].isChecked()
         self.reason.setPlaceholderText("质量缺陷说明（选择其他时必填）" if other_required else "质量缺陷说明（选填）")
-        cell = 0
-        for name in visible:
-            span = {"心后区肺纹理难以辨认": 2, "两侧肺尖至肋膈角的侧胸壁显示不佳": 3}.get(name, 1)
-            if cell % 3 + span > 3:
-                cell += 3 - cell % 3
-            self.defectGrid.addWidget(self.defects[name], cell // 3, cell % 3, 1, span)
-            cell += span
+
+    def detail_group(self, grade):
+        return 3 if grade == 4 or (grade is None and self.foreign_body_marked) else grade
+
+    def sync_foreign_body(self, annotations):
+        marked = has_foreign_body(annotations)
+        if self.foreign_body_marked == marked:
+            return
+        details = self.quality_details()
+        self.quality_detail_drafts[self.quality_detail_group] = details
+        self.foreign_body_marked = marked
+        if marked and self.qualityChoices.value in (1, 2):
+            self.qualityChoices.set_value(None)
+            details = self.quality_detail_drafts.get(3, details)
+        self.set_quality_details(self.qualityChoices.value, details)
 
     def grade_changed(self):
         if self.restoring or not hasattr(self, "defects") or self.w.updating:
@@ -158,10 +185,13 @@ class CaseFeatures:
         grade = self.qualityChoices.value
         # Poor and unusable share the same checklist. Keep other grades' details
         # available if the reader switches back while editing this assessment.
-        group = 3 if grade == 4 else grade
+        group = self.detail_group(grade)
         if group != self.quality_detail_group:
-            self.quality_detail_drafts[self.quality_detail_group] = self.quality_details()
+            previous = self.quality_details()
+            self.quality_detail_drafts[self.quality_detail_group] = previous
             self.set_quality_details(grade, self.quality_detail_drafts.get(group, {}))
+        else:
+            self.show_defects(grade)
         self.changed()
 
     def defect_changed(self, name, checked):
@@ -183,13 +213,17 @@ class CaseFeatures:
                 "note": self.note.text}
 
     def set_quality_details(self, grade, quality):
-        self.quality_detail_group = 3 if grade == 4 else grade
+        self.quality_detail_group = self.detail_group(grade)
         for name, box in self.defects.items():
             box.setChecked(name in quality.get("defects", []))
+        if self.foreign_body_marked:
+            self.defects["异物"].setChecked(True)
+            self.defects["无明显缺陷"].setChecked(False)
         self.reason.setText(quality.get("reason", ""))
         self.show_defects(grade)
 
     def restore_reading(self, quality, diagnosis):
+        self.foreign_body_marked = has_foreign_body(self.w.spatialState)
         grade = quality.get("grade")
         self.qualityChoices.set_value(grade)
         self.quality_detail_drafts.clear()

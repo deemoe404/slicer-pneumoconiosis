@@ -22,6 +22,7 @@ from PneumoconiosisLib.core import (
     validate_complete, validate_reader, validate_spatial, zone_is_assessed,
 )
 from PneumoconiosisLib.markups import ImageMarkups, MARKUP_COLORS, REGION_TYPES
+from PneumoconiosisLib.markup_preview import MarkupPreview
 from PneumoconiosisLib.features import CaseFeatures
 from PneumoconiosisLib.core import POINT_KIND_BY_LABEL, validate_quality
 from PneumoconiosisLib.partition import validate_partition
@@ -35,6 +36,13 @@ from PneumoconiosisLib.busy import BusyOverlay, blocking
 from PneumoconiosisLib.geometry import POINT_KINDS, measure, measurement_text
 from PneumoconiosisLib.project import DEFAULT_PROJECT_NAME, validate_project
 from PneumoconiosisLib.directory_picker import choose_directory
+
+
+def style_group(widget, name):
+    widget.setObjectName(name)
+    widget.setStyleSheet(
+        f"QGroupBox#{name} {{border:1px solid #c6d0dc; border-radius:4px; margin-top:1.2em;}}"
+        f"QGroupBox#{name}::title {{subcontrol-origin:margin; left:8px; padding:0 4px; color:#334155; font-weight:600;}}")
 
 
 class PneumoconiosisAnnotator(ScriptedLoadableModule):
@@ -345,12 +353,15 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.spatialHint.setStyleSheet("color:#7d8899; font-size:11px;")
         spatial_layout.addWidget(self.spatialHint)
         self.layout.addWidget(spatial)
+        self.markupPreview = MarkupPreview()
+        style_group(self.markupPreview, "markupPreview")
+        self.layout.addWidget(self.markupPreview, 1)
+        self.layout.addStretch(0)
         self.markups = ImageMarkups(self.spatialChanged, self.updateSpatialControls)
 
         self.viewerToolbar = ViewerToolbar(self)
         self.references = ReferenceView(self, self.viewerToolbar)
 
-        self.layout.addStretch(1)
         self.closeGuard = CloseGuard(self)
         slicer.util.mainWindow().installEventFilter(self.closeGuard)
         self.wheelGuard = PictureWheelGuard(self)
@@ -392,6 +403,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         slicer.util.mainWindow().removeDockWidget(self.rightLungDock)
         self.rightLungDock.deleteLater()
         self.features.close()
+        self.markupPreview.set_selection(None, None)
         self.markups.close()
         if getattr(self, "closeGuard", None):
             slicer.util.mainWindow().removeEventFilter(self.closeGuard)
@@ -505,6 +517,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.saveTimer.stop()
         self.features.close()
         self.features.clear()
+        self.markupPreview.set_selection(None, None)
         self.markups.clear()
         remove_volume(self.volume)
         self.volume = None
@@ -744,6 +757,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.spatialState = annotations
         if self.updating or self.currentRecord is None:
             return
+        self.features.sync_foreign_body(annotations)
         self.currentRecord["status"] = "draft"
         self.dirty = True
         self.setSaveStatus("正在保存…")
@@ -775,7 +789,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 suffix = " · 草稿" if draft else (" · 待放置" if count == 0 else "")
                 size = measurement_text(measure(kind, record["points_ijk"], self.cases[self.currentIndex])) if record and not draft else ""
                 shape_name = {"circle": "圆形", "polygon": "多边形"}.get(kind, "点")
-                text = shape_name + " · " + node.GetName() + suffix + (" · " + size if size else "")
+                text = f"{row + 1}. {shape_name} · {node.GetName()}{suffix}" + (" · " + size if size else "")
                 item = self.markupList.item(row)
                 item.setText(text)
                 item.setToolTip(draft or text)
@@ -783,6 +797,8 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                     selected_item = item
                     selected_issue = draft
             self.markupList.setCurrentRow(self.markupList.row(selected_item) if selected_item is not None else -1)
+            number = self.markupList.currentRow + 1 if selected_item is not None else None
+            self.markupPreview.set_selection(self.volume, records.get(self.markups.selected_id), number)
             row_height = max(qt.QFontMetrics(self.markupList.font).height() + 8, self.markupList.sizeHintForRow(0))
             rows = min(5, max(1, self.markupList.count))
             self.markupList.setFixedHeight(rows * row_height + 2 * self.markupList.frameWidth)
@@ -966,9 +982,9 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 elif area == "quality":
                     quality = self.features.quality()
                     if quality["grade"] is None:
-                        target = self.features.qualityChoices.buttons[1]
+                        target = self.features.qualityChoices.buttons[3 if self.features.foreign_body_marked else 1]
                     elif not quality["defects"]:
-                        target = self.features.defectGrid.itemAtPosition(0, 0).widget()
+                        target = self.features.defectGrid.itemAtPosition(1, 0).widget()
                     else:
                         target = self.features.reason
                 else:
@@ -992,7 +1008,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             validate_complete(self._zonesFromUI())
             validate_spatial(self.spatialState, self.cases[self.currentIndex], complete=True)
             values = self.features.capture()
-            validate_quality(values["quality"], complete=True)
+            validate_quality(values["quality"], complete=True, foreign_body=self.features.foreign_body_marked)
             validate_partition(values["partition"], self.cases[self.currentIndex], self.store.assets, complete=True)
         except ValueError as exc:
             self.showError(str(exc))
@@ -1076,9 +1092,12 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 issues["audio"] = self.features.audio_stop_error
             if self.saveError:
                 issues["save"] = self.saveError
+        quality_title = "整片质量"
+        if active and self.features.foreign_body_marked:
+            quality_title += " · 已标注异物，仅可评差片或废片"
         for key, widget, title, optional in (
             ("diagnosis", self.features.diagnosisWidget, "最终诊断结果", False),
-            ("quality", self.features.qualityWidget, "整片质量", False),
+            ("quality", self.features.qualityWidget, quality_title, False),
             ("ratings", self.lungPanels["L"], "患者左肺", False),
             ("ratings", self.lungPanels["R"], "患者右肺", False),
             ("partition", self.features.partitionWidget, "肺野与六区", partition is None),
@@ -1092,11 +1111,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             state = "missing" if issue else "ready" if active else "inactive"
             if widget.property("completionState") != state:
                 widget.setProperty("completionState", state)
-                name = "completion_" + key
-                widget.setObjectName(name)
-                widget.setStyleSheet(
-                    f"QGroupBox#{name} {{border:1px solid #c6d0dc; border-radius:4px; margin-top:1.2em;}}"
-                    f"QGroupBox#{name}::title {{subcontrol-origin:margin; left:8px; padding:0 4px; color:#334155; font-weight:600;}}")
+                style_group(widget, "completion_" + key)
             suffix = f" · 已评 {count}/3" if key == "ratings" and active else ""
             widget.setTitle(title + suffix)
             widget.setToolTip(issue or ("此项可不填写。" if optional else "已满足完成条件。") if active else "请选择胸片目录。")
