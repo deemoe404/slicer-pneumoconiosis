@@ -209,7 +209,7 @@ def _polygon_issue(xy):
 
 
 def repaired_polygon(points):
-    """Return a simple IJK outline only when one localized loop can be removed."""
+    """Return a simple IJK outline when a single junction identifies a removable loop."""
     if len(points) < 4 or not polygon_issue(points):
         return None
     return _remove_small_loop(tuple(tuple(p) for p in points))
@@ -244,6 +244,20 @@ def _remove_small_loop(points):
         if polygon_issue(loop):
             return None
         loops.append(loop)
+    # The first loop follows the pen between its two visits to the junction.
+    # The second includes the artificial closing edge between the pen tips.
+    # Both are simple and share only the junction, so one non-junction vertex
+    # identifies whether the entire second loop lies inside the traced outline.
+    traced, tips = loops
+    x, y = tips[1][:2]
+    inside = False
+    for a, b in zip(traced, traced[1:] + traced[:1]):
+        if (a[1] > y) != (b[1] > y):
+            if x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]):
+                inside = not inside
+    if inside and j < len(points) - 1:
+        return traced
+
     small, main = sorted(loops, key=_double_area)
     # Use relative area and perimeter so zoom, sample density, and stroke direction
     # do not decide which part survives. Reject long thin lobes as well as figure eights.

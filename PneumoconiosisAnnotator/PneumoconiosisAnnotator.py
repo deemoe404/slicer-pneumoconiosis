@@ -321,6 +321,23 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.finishMarkupButton.connect("clicked()", self.finishOrContinueMarkup)
         tools.addWidget(self.finishMarkupButton, 1, 3)
         spatial_layout.addLayout(tools)
+        aim_settings = qt.QHBoxLayout()
+        self.aimEnabled = qt.QCheckBox("瞄准镜")
+        self.aimEnabled.connect("toggled(bool)", self.aimSettingsChanged)
+        aim_settings.addWidget(self.aimEnabled)
+        self.aimZoom = qt.QSpinBox()
+        self.aimLineWidth = qt.QSpinBox()
+        for control, label, suffix, maximum, default in (
+                (self.aimZoom, "倍率", "×", 12, 3),
+                (self.aimLineWidth, "十字线宽", " px", 8, 1)):
+            control.setRange(1, maximum)
+            control.setSuffix(suffix)
+            control.setValue(default)
+            control.setAccessibleName(label)
+            control.connect("valueChanged(int)", self.aimSettingsChanged)
+            aim_settings.addWidget(qt.QLabel(label))
+            aim_settings.addWidget(control)
+        spatial_layout.addLayout(aim_settings)
         self.markupList = qt.QListWidget()
         self.markupList.setAccessibleName("小阴影与异物标注列表")
         self.markupList.setSelectionMode(qt.QAbstractItemView.SingleSelection)
@@ -348,7 +365,7 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.deleteMarkupButton.connect("clicked()", self.deleteMarkup)
         selection.addWidget(self.deleteMarkupButton)
         spatial_layout.addLayout(selection)
-        self.spatialHint = qt.QLabel("p/q/r 和异物单击落点。s/t/u 按住左键描边，松开即完成。")
+        self.spatialHint = qt.QLabel("p/q/r 和异物按住瞄准，松开落点。s/t/u 按住左键描边，松开即完成。")
         self.spatialHint.setWordWrap(True)
         self.spatialHint.setStyleSheet("color:#7d8899; font-size:11px;")
         spatial_layout.addWidget(self.spatialHint)
@@ -576,6 +593,9 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 raise ValueError("读者请选择 01–10。")
             last_id = new_store.preference("last_case:" + new_reader)
             index = next((i for i, case in enumerate(cases) if case["case_id"] == last_id), 0)
+            aim_enabled = new_store.preference("aim_enabled", False)
+            zoom = new_store.preference("aim_zoom", 3)
+            width = new_store.preference("aim_line_width", 1)
             record = new_store.get(cases[index]["case_id"], new_reader)
             new_volume = self._loadVolume(cases[index], projectDirectory)
         except Exception as exc:
@@ -592,6 +612,16 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.projectLock = project_lock
         self.sourceDirectory = source
         self.store, self.cases = new_store, cases
+        self.aimEnabled.blockSignals(True)
+        self.aimEnabled.setChecked(aim_enabled)
+        self.aimEnabled.blockSignals(False)
+        self.markups.aim_enabled = self.aimEnabled.isChecked()
+        for control, value in ((self.aimZoom, zoom), (self.aimLineWidth, width)):
+            control.blockSignals(True)
+            control.setValue(value)
+            control.blockSignals(False)
+        self.markups.aim_zoom = self.aimZoom.value
+        self.markups.aim_line_width = self.aimLineWidth.value
         self.currentReader = new_reader
         self.currentIndex, self.currentRecord = -1, None
         self.dirty = False
@@ -753,6 +783,26 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
         self.spatialState = self.markups.last_snapshot
         self.updateSpatialControls()
 
+    def aimSettingsChanged(self, _value):
+        if self.store is None:
+            return
+        try:
+            if self.aimEnabled.isChecked() != self.markups.aim_enabled:
+                self.store.set_preference("aim_enabled", self.aimEnabled.isChecked())
+                self.markups.aim_enabled = self.aimEnabled.isChecked()
+                self.updateSpatialControls()
+            if self.aimZoom.value != self.markups.aim_zoom:
+                self.store.set_preference("aim_zoom", self.aimZoom.value)
+                self.markups.aim_zoom = self.aimZoom.value
+            if self.aimLineWidth.value != self.markups.aim_line_width:
+                self.store.set_preference("aim_line_width", self.aimLineWidth.value)
+                self.markups.aim_line_width = self.aimLineWidth.value
+        except sqlite3.Error as exc:
+            self.aimEnabled.setChecked(self.markups.aim_enabled)
+            self.aimZoom.setValue(self.markups.aim_zoom)
+            self.aimLineWidth.setValue(self.markups.aim_line_width)
+            slicer.util.errorDisplay(f"瞄准镜设置保存失败：{exc}")
+
     def spatialChanged(self, annotations):
         self.spatialState = annotations
         if self.updating or self.currentRecord is None:
@@ -810,6 +860,9 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
             placing = bool(self.markups.placing_id or self.markups.point_type)
             active = self.volume is not None and self.currentRecord is not None
             point = selected is not None and selected.GetAttribute("PneumoconiosisKind") in POINT_KINDS
+            self.aimEnabled.setEnabled(active)
+            self.aimZoom.setEnabled(active and self.markups.aim_enabled)
+            self.aimLineWidth.setEnabled(active and self.markups.aim_enabled)
             for label, button in self.pointButtons.items():
                 button.setEnabled(active)
                 button.setChecked(self.markups.point_type == label)
@@ -833,14 +886,17 @@ class PneumoconiosisAnnotatorWidget(ScriptedLoadableModuleWidget):
                 (selected.GetAttribute("PneumoconiosisKind") == "polygon" or selected.GetNumberOfDefinedControlPoints() < 2))))
             if self.markups.editing_point_id:
                 self.spatialHint.setText("拖动选中的点调整位置，Esc 结束。")
+            elif self.markups.point_type in POINT_KIND_BY_LABEL and self.markups.point_type not in REGION_TYPES:
+                self.spatialHint.setText("按住左键放大瞄准，移动微调，松开落点。Esc 结束。" if self.markups.aim_enabled
+                                         else "移动鼠标选择位置，松开左键落点。Esc 结束。")
             elif placing:
-                self.spatialHint.setText("按住左键沿边界描画，松开即可完成这一处。" if self.markups.point_type in REGION_TYPES else "单击胸片连续落点，Esc 结束。" if self.markups.point_type else "正在编辑已有轮廓。")
+                self.spatialHint.setText("按住左键沿边界描画，松开即可完成这一处。" if self.markups.point_type in REGION_TYPES else "正在编辑已有轮廓。")
             elif repairable:
                 self.spatialHint.setText("轮廓有一处交叉小环，可点「修正小环」保留主轮廓。")
             elif selected_issue:
                 self.spatialHint.setText(selected_issue)
             else:
-                self.spatialHint.setText("p/q/r 和异物单击落点。s/t/u 按住左键描边，松开即完成。")
+                self.spatialHint.setText("p/q/r 和异物按住瞄准，松开落点。s/t/u 按住左键描边，松开即完成。")
         finally:
             self.spatialUpdating = False
         if hasattr(self, "viewerToolbar"):

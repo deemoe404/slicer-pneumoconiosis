@@ -9,6 +9,7 @@ import qt
 import slicer
 import vtk
 
+from .aim_lens import AimLens
 from .core import POINT_KIND_BY_LABEL, freehand_vertex_count, repaired_polygon, shape_issue
 from .geometry import POINT_KINDS, circle_geometry, measure, measurement_text
 
@@ -59,6 +60,11 @@ class ImageMarkups(qt.QWidget):
         self.image = {}
         self.view = slicer.app.layoutManager().sliceWidget("Red").sliceView()
         self.slice = slicer.app.layoutManager().sliceWidget("Red").mrmlSliceNode()
+        self.lens = AimLens(self.view)
+        self.aiming = False
+        self.aim_enabled = False
+        self.aim_zoom = 3
+        self.aim_line_width = 1
         self.viewport = self.view.VTKWidget()
         self.viewport.installEventFilter(self)
         self.view.installEventFilter(self)
@@ -87,6 +93,7 @@ class ImageMarkups(qt.QWidget):
         self.viewport.removeEventFilter(self)
         self.view.removeEventFilter(self)
         self.escape.deleteLater()
+        self.lens.deleteLater()
 
     def clear(self):
         self.updating = True
@@ -250,13 +257,14 @@ class ImageMarkups(qt.QWidget):
 
     def eventFilter(self, obj, event):
         mouse = event.type()
+        if self.aiming and mouse in (qt.QEvent.Hide, qt.QEvent.UngrabMouse, qt.QEvent.WindowDeactivate):
+            self._cancel_aim()
         if self.point_type and obj == self.viewport and mouse == qt.QEvent.CursorChange:
             # Native Markups may request a hand as the freehand curve gains vertices.
-            if self.viewport.cursor.shape() != qt.Qt.ArrowCursor:
-                self.view.setViewCursor(qt.QCursor(qt.Qt.ArrowCursor))
+            self._sync_point_cursor()
         if self.point_type and obj in (self.viewport, self.view) and mouse in (
                 qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick, qt.QEvent.MouseMove, qt.QEvent.MouseButtonRelease):
-            drag = self.stroke is not None
+            drag = self.stroke is not None or self.aiming
             if (mouse == qt.QEvent.MouseMove and not drag and event.modifiers() == qt.Qt.NoModifier
                     and event.buttons() in (qt.Qt.NoButton, qt.Qt.LeftButton)):
                 # Leave pan gestures to Slicer, but don't run native hover picking while drawing.
@@ -275,20 +283,34 @@ class ImageMarkups(qt.QWidget):
                 inside = (abs(k) <= .001 and -.5 <= i <= self.image["columns"] - .5
                           and -.5 <= j <= self.image["rows"] - .5)
                 # Qt delivers the second press of a rapid pair as a double-click.
-                if not drag and mouse in (qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick) and inside:
-                    if self.point_type not in REGION_TYPES:
-                        node = self._create_node(uuid.uuid4().hex, POINT_KIND_BY_LABEL[self.point_type], self.point_type)
-                        node.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
-                    else:
-                        self.stroke = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode")
-                        self.stroke.SetCurveTypeToLinear()
-                        self.stroke.CreateDefaultDisplayNodes()
-                        display = self.stroke.GetDisplayNode()
-                        display.AddViewNodeID(self.slice.GetID())
-                        display.SetPointLabelsVisibility(False)
-                        display.SetPropertiesLabelVisibility(False)
-                        _style_markup(display, "polygon", self.point_type)
-                        self.stroke_pixels = []
+                press = mouse in (qt.QEvent.MouseButtonPress, qt.QEvent.MouseButtonDblClick)
+                inside = inside and self.view.rect.contains(pixel)
+                if self.point_type not in REGION_TYPES:
+                    if press:
+                        self.aiming = inside
+                    if self.aiming:
+                        if mouse == qt.QEvent.MouseButtonRelease:
+                            self._cancel_aim()
+                            if inside:
+                                node = self._create_node(uuid.uuid4().hex, POINT_KIND_BY_LABEL[self.point_type], self.point_type)
+                                node.AddControlPointWorld(vtk.vtkVector3d(*world[:3]))
+                        elif inside and self.aim_enabled:
+                            transform = vtk.vtkMatrix4x4()
+                            vtk.vtkMatrix4x4.Multiply4x4(matrix, self.slice.GetXYToRAS(), transform)
+                            self.lens.aim(pixel, self.volume, transform, (i, j, k), self.aim_zoom, self.aim_line_width)
+                        else:
+                            self.lens.hide()
+                        self._sync_point_cursor()
+                elif not drag and press and inside:
+                    self.stroke = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode")
+                    self.stroke.SetCurveTypeToLinear()
+                    self.stroke.CreateDefaultDisplayNodes()
+                    display = self.stroke.GetDisplayNode()
+                    display.AddViewNodeID(self.slice.GetID())
+                    display.SetPointLabelsVisibility(False)
+                    display.SetPropertiesLabelVisibility(False)
+                    _style_markup(display, "polygon", self.point_type)
+                    self.stroke_pixels = []
                 if self.stroke is not None:
                     pos = (pixel.x(), pixel.y())
                     if inside and (not self.stroke_pixels or
@@ -441,7 +463,19 @@ class ImageMarkups(qt.QWidget):
             slicer.mrmlScene.RemoveNode(self.stroke)
             self.stroke = None
 
+    def _sync_point_cursor(self):
+        shape = qt.Qt.BlankCursor if self.lens.isVisible() else qt.Qt.ArrowCursor
+        if self.viewport.cursor.shape() != shape:
+            self.view.setViewCursor(qt.QCursor(shape))
+
+    def _cancel_aim(self):
+        self.aiming = False
+        self.lens.hide()
+        if self.point_type:
+            self._sync_point_cursor()
+
     def finish(self):
+        self._cancel_aim()
         self._discard_stroke()
         if self.point_type or self.editing_point_id:
             if self.editing_point_id:

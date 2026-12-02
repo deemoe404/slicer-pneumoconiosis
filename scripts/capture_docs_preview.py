@@ -111,6 +111,8 @@ def capture():
     events()
     inverse.DeepCopy(node.GetXYToRAS())
     inverse.Invert()
+    assert not widget.aimEnabled.isChecked()
+    widget.aimEnabled.click()
     placements = (("p", .30, .4, qt.QEvent.MouseButtonPress),
                   ("p", .303, .4, qt.QEvent.MouseButtonDblClick),
                   ("q", .60, .52, qt.QEvent.MouseButtonPress))
@@ -122,12 +124,18 @@ def capture():
         pixel = qt.QPoint(round(x/ratio), round(view.height - 1 - y/ratio))
         global_pixel = view.mapToGlobal(pixel)
         local_pixel = viewport.mapFromGlobal(global_pixel)
+        count_before = len(widget.markups.nodes)
         for kind, button, held in ((qt.QEvent.MouseMove, qt.Qt.NoButton, qt.Qt.NoButton),
                                    (press, qt.Qt.LeftButton, qt.Qt.LeftButton),
                                    (qt.QEvent.MouseButtonRelease, qt.Qt.LeftButton, qt.Qt.NoButton)):
             event = qt.QMouseEvent(kind, qt.QPointF(local_pixel), qt.QPointF(global_pixel),
                                    button, held, qt.Qt.NoModifier)
             slicer.app.sendEvent(viewport, event)
+            if kind == press:
+                assert widget.markups.lens.isVisible() and len(widget.markups.nodes) == count_before
+                assert widget.markups.lens.geometry.center() == pixel
+                assert viewport.cursor.shape() == qt.Qt.BlankCursor
+        assert not widget.markups.lens.isVisible() and len(widget.markups.nodes) == count_before + 1
         assert viewport.cursor.shape() == qt.Qt.ArrowCursor
     slicer.app.sendEvent(widget.markups.escape, qt.QShortcutEvent(widget.markups.escape.key, widget.markups.escape.id()))
     assert widget.markups.point_type is None

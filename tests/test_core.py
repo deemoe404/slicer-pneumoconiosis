@@ -359,6 +359,23 @@ class PersistenceTests(unittest.TestCase):
                         self.assertEqual(list(repaired), ring[start:] + ring[:start])
                         self.assertIsNone(polygon_issue(repaired))
 
+    def test_freehand_tips_inside_closed_outline(self):
+        # Recreate the supplied stroke: down the inside, around the outline,
+        # then back through the junction to finish inside the same region.
+        path = [(128, 105), (90, 177), (78, 213), (77, 255), (100, 296),
+                (143, 313), (191, 310), (241, 283), (270, 225), (270, 211),
+                (219, 158), (163, 73), (131, 46), (82, 40), (53, 67),
+                (40, 103), (51, 151), (73, 188), (95, 203), (139, 208),
+                (156, 173), (156, 146), (146, 131)]
+        for direction in (path, path[::-1]):
+            points = [(x, y, 0) for x, y in direction]
+            self.assertIsNotNone(polygon_issue(points))
+            fixed = repaired_polygon(points)
+            self.assertIsNotNone(fixed)
+            self.assertIsNone(polygon_issue(fixed))
+            outer = [(x, y, 0) for x, y in path[2:18]]
+            self.assertEqual(list(fixed[1:]), outer if direction == path else outer[::-1])
+
     def test_repair_preserves_valid_polygons_and_ambiguous_drafts(self):
         for outline in (
             [(0, 0), (40, 0), (40, 40), (20, 15), (0, 40)],  # Valid concavity
